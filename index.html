@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Book Dewarp Mobile Scanner</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #121212;
+    color: #eee;
+    margin: 0;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .app-container {
+    width: 100%;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .toolbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    background: #1f1f1f;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid #333;
+  }
+  button, .file-btn {
+    background: #2b6cb0;
+    color: #fff;
+    border: none;
+    padding: 10px 8px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    text-align: center;
+    touch-action: manipulation;
+    display: inline-block;
+  }
+  button:active, .file-btn:active { background: #1e4e8c; }
+  button.secondary { background: #444; }
+  .file-btn { background: #6b46c1; grid-column: span 2; }
+  button.accent { background: #2f855a; grid-column: span 2; }
+  .sliders {
+    grid-column: span 2;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 12px;
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .slider-row input[type="range"] { flex: 1; }
+  .error-banner {
+    grid-column: span 2;
+    background: #742a2a;
+    color: #fed7d7;
+    padding: 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1.4;
+    display: none;
+  }
+  .card {
+    background: #1e1e1e;
+    border-radius: 8px;
+    padding: 8px;
+    border: 1px solid #333;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    font-weight: bold;
+    color: #90cdf4;
+  }
+  .card-sub {
+    font-size: 11px;
+    color: #aaa;
+  }
+  canvas {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    background: #000;
+    border-radius: 4px;
+    display: block;
+  }
+  #mesh3dCanvas {
+    touch-action: none;
+    cursor: grab;
+  }
+  #mesh3dCanvas:active { cursor: grabbing; }
+  .mini-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+    background: #333;
+  }
+</style>
+</head>
+<body>
+
+<div class="app-container">
+  <div class="toolbar">
+    <button id="btnStartCam">リアルタイムカメラ起動</button>
+    <button id="btnTestImg" class="secondary">テスト画像生成</button>
+    <label class="file-btn">
+      写真を選択 / 標準カメラで撮影 (file://対応)
+      <input type="file" id="fileInput" accept="image/*" capture="environment" style="display:none;">
+    </label>
+    <button id="btnCapture" class="accent">静止画キャプチャ / 再計算</button>
+    <div id="errorBanner" class="error-banner"></div>
+    <div class="sliders">
+      <div class="slider-row">
+        <span>色差閾値 (ΔE): <b id="threshVal">22</b></span>
+        <input type="range" id="threshRange" min="8" max="60" value="22">
+      </div>
+      <div class="slider-row">
+        <span>3D湾曲深度: <b id="depthVal">140</b></span>
+        <input type="range" id="depthRange" min="0" max="350" value="140">
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. 元画像 -->
+  <div class="card">
+    <div class="card-header">
+      <span>1. 元画像 ＆ 色差輪郭抽出</span>
+      <span class="card-sub" id="statusText">待機中</span>
+    </div>
+    <canvas id="rawCanvas" width="640" height="480"></canvas>
+  </div>
+
+  <!-- 2. UVありワイヤーフレーム（回転・パン可能） -->
+  <div class="card">
+    <div class="card-header">
+      <span>2. UVテクスチャ付き3Dワイヤーフレーム</span>
+      <button id="btnResetView" class="mini-btn">視点リセット</button>
+    </div>
+    <div class="card-sub">1本指/左ドラッグ: 回転 ｜ 2本指/右ドラッグ: パン ｜ ピンチ/ホイール: ズーム</div>
+    <canvas id="mesh3dCanvas" width="640" height="480"></canvas>
+  </div>
+
+  <!-- 3. 平面実施後 -->
+  <div class="card">
+    <div class="card-header">
+      <span>3. 平面化補正後 (Dewarped)</span>
+      <button id="btnSave" class="mini-btn">PNG保存</button>
+    </div>
+    <div class="card-sub" id="metricText">推定パラメータ: -</div>
+    <canvas id="flatCanvas" width="640" height="480"></canvas>
+  </div>
+</div>
+
+<video id="video" playsinline muted style="display:none;"></video>
+
+<script>
+const video = document.getElementById('video');
+const rawCanvas = document.getElementById('rawCanvas');
+const rawCtx = rawCanvas.getContext('2d', { willReadFrequently: true });
+const mesh3dCanvas = document.getElementById('mesh3dCanvas');
+const flatCanvas = document.getElementById('flatCanvas');
+
+const threshRange = document.getElementById('threshRange');
+const threshVal = document.getElementById('threshVal');
+const depthRange = document.getElementById('depthRange');
+const depthVal = document.getElementById('depthVal');
+const statusText = document.getElementById('statusText');
+const metricText = document.getElementById('metricText');
+const errorBanner = document.getElementById('errorBanner');
+
+const sourceCanvas = document.createElement('canvas');
+sourceCanvas.width = 640;
+sourceCanvas.height = 480;
+const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+
+let mode = 'none';
+let animId = null;
+let latestMeshState = null;
+
+function showError(msg) {
+  errorBanner.style.display = 'block';
+  errorBanner.textContent = msg;
+}
+function clearError() {
+  errorBanner.style.display = 'none';
+}
+
+const camState = { rotX: -0.45, rotY: 0.35, panX: 0.0, panY: 0.0, zoom: 2.3 };
+document.getElementById('btnResetView').onclick = () => {
+  Object.assign(camState, { rotX: -0.45, rotY: 0.35, panX: 0.0, panY: 0.0, zoom: 2.3 });
+  if (latestMeshState) render3DWireframeMesh(latestMeshState);
+};
+
+threshRange.oninput = () => {
+  threshVal.textContent = threshRange.value;
+  if (mode === 'test' || mode === 'image') processFrame();
+};
+depthRange.oninput = () => {
+  depthVal.textContent = depthRange.value;
+  if (mode === 'test' || mode === 'image') processFrame();
+};
+
+// --- 1. リアルタイムカメラ起動（フォールバック＆詳細エラー診断付き） ---
+document.getElementById('btnStartCam').onclick = async () => {
+  clearError();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showError(
+      'この環境ではリアルタイムカメラAPIが無効です（スマホで file:// から直接開いている場合など）。' +
+      '上の紫色の「写真を選択 / 標準カメラで撮影」ボタンを使用するか、HTTPS / localhost 経由で開いてください。'
+    );
+    statusText.textContent = 'カメラAPI非対応環境';
+    return;
+  }
+
+  try {
+    let stream = null;
+    try {
+      // まず背面カメラ優先で試行
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+    } catch (_) {
+      // 失敗したら制約なしのデフォルトカメラで再試行
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
+
+    video.srcObject = stream;
+    await video.play();
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    sourceCanvas.width = rawCanvas.width = vw;
+    sourceCanvas.height = rawCanvas.height = vh;
+    mode = 'camera';
+    statusText.textContent = `カメラ稼働中 (${vw}x${vh})`;
+    startLoop();
+  } catch (e) {
+    showError(`カメラ起動失敗 (${e.name}): ${e.message}。ブラウザのカメラ権限を確認するか、「写真を選択 / 標準カメラで撮影」をご利用ください。`);
+    statusText.textContent = 'カメラエラー';
+  }
+};
+
+// --- 画像ファイル / OS標準カメラからの読み込み（file://でも動作） ---
+document.getElementById('fileInput').onchange = (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  clearError();
+  if (animId) cancelAnimationFrame(animId);
+
+  const img = new Image();
+  img.onload = () => {
+    // 処理速度確保のため長辺を最大960pxにリサイズして取り込み
+    const maxDim = 960;
+    let w = img.width;
+    let h = img.height;
+    if (Math.max(w, h) > maxDim) {
+      const scale = maxDim / Math.max(w, h);
+      w = Math.round(w * scale);
+      h = Math.round(h * scale);
+    }
+    sourceCanvas.width = rawCanvas.width = w;
+    sourceCanvas.height = rawCanvas.height = h;
+    sourceCtx.drawImage(img, 0, 0, w, h);
+    mode = 'image';
+    statusText.textContent = `画像読込完了 (${w}x${h})`;
+    processFrame();
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+};
+
+// --- テスト用湾曲ページ画像生成 ---
+document.getElementById('btnTestImg').onclick = () => {
+  clearError();
+  mode = 'test';
+  if (animId) cancelAnimationFrame(animId);
+  const w = 640, h = 480;
+  sourceCanvas.width = rawCanvas.width = w;
+  sourceCanvas.height = rawCanvas.height = h;
+
+  sourceCtx.fillStyle = '#36281e';
+  sourceCtx.fillRect(0, 0, w, h);
+
+  const cols = 60;
+  const x0 = 95, x1 = 555;
+  for (let i = 0; i < cols; i++) {
+    const u0 = i / cols;
+    const u1 = (i + 1) / cols;
+    const px0 = x0 + (x1 - x0) * u0;
+    const px1 = x0 + (x1 - x0) * u1;
+
+    const curve0 = Math.sin(u0 * Math.PI) * 42 - (1 - u0) * 30;
+    const curve1 = Math.sin(u1 * Math.PI) * 42 - (1 - u1) * 30;
+    const top0 = 90 - curve0 + u0 * 15;
+    const bot0 = 410 - curve0 * 0.7 - u0 * 20;
+    const top1 = 90 - curve1 + u1 * 15;
+    const bot1 = 410 - curve1 * 0.7 - u1 * 20;
+
+    const shade = Math.floor(225 + Math.sin(u0 * Math.PI) * 25 - (1 - u0) * 38);
+    sourceCtx.fillStyle = `rgb(${shade}, ${shade - 4}, ${shade - 12})`;
+    sourceCtx.beginPath();
+    sourceCtx.moveTo(px0, top0);
+    sourceCtx.lineTo(px1, top1);
+    sourceCtx.lineTo(px1, bot1);
+    sourceCtx.lineTo(px0, bot0);
+    sourceCtx.closePath();
+    sourceCtx.fill();
+
+    sourceCtx.strokeStyle = '#2d3748';
+    sourceCtx.lineWidth = 2;
+    for (let row = 1; row <= 13; row++) {
+      const v = row / 14;
+      const ly0 = top0 + (bot0 - top0) * v;
+      const ly1 = top1 + (bot1 - top1) * v;
+      if (i % 7 !== 0 && i > 2 && i < cols - 3) {
+        sourceCtx.beginPath();
+        sourceCtx.moveTo(px0, ly0);
+        sourceCtx.lineTo(px1, ly1);
+        sourceCtx.stroke();
+      }
+    }
+  }
+  statusText.textContent = 'テスト画像生成完了';
+  processFrame();
+};
+
+document.getElementById('btnCapture').onclick = () => {
+  if (mode === 'camera') {
+    sourceCtx.drawImage(video, 0, 0, sourceCanvas.width, sourceCanvas.height);
+  }
+  processFrame();
+};
+
+document.getElementById('btnSave').onclick = () => {
+  flatCanvas.toBlob(blob => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dewarped_page.png';
+    a.click();
+  }, 'image/png');
+};
+
+function startLoop() {
+  const loop = () => {
+    if (mode === 'camera') {
+      sourceCtx.drawImage(video, 0, 0, sourceCanvas.width, sourceCanvas.height);
+      processFrame();
+    }
+    animId = requestAnimationFrame(loop);
+  };
+  loop();
+}
+
+function rgbToLab(r, g, b) {
+  let lr = r / 255, lg = g / 255, lb = b / 255;
+  lr = lr > 0.04045 ? Math.pow((lr + 0.055) / 1.055, 2.4) : lr / 12.92;
+  lg = lg > 0.04045 ? Math.pow((lg + 0.055) / 1.055, 2.4) : lg / 12.92;
+  lb = lb > 0.04045 ? Math.pow((lb + 0.055) / 1.055, 2.4) : lb / 12.92;
+
+  const x = (lr * 0.4124 + lg * 0.3576 + lb * 0.1805) / 0.95047;
+  const y = (lr * 0.2126 + lg * 0.7152 + lb * 0.0722) / 1.00000;
+  const z = (lr * 0.0193 + lg * 0.1192 + lb * 0.9505) / 1.08883;
+
+  const f = t => t > 0.008856 ? Math.cbrt(t) : (7.787 * t) + 16 / 116;
+  const fx = f(x), fy = f(y), fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+function processFrame() {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const imgData = sourceCtx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+
+  const step = 2;
+  const gw = Math.floor(w / step);
+  const gh = Math.floor(h / step);
+  const mask = new Uint8Array(gw * gh);
+
+  const samplePts = [[4, 4], [w - 5, 4], [4, h - 5], [w - 5, h - 5]];
+  let bgL = 0, bgA = 0, bgB = 0;
+  for (const [sx, sy] of samplePts) {
+    const idx = (sy * w + sx) * 4;
+    const [L, a, b] = rgbToLab(data[idx], data[idx + 1], data[idx + 2]);
+    bgL += L; bgA += a; bgB += b;
+  }
+  bgL /= 4; bgA /= 4; bgB /= 4;
+
+  const thresh = parseFloat(threshRange.value);
+
+  for (let gy = 0; gy < gh; gy++) {
+    const py = gy * step;
+    for (let gx = 0; gx < gw; gx++) {
+      const px = gx * step;
+      const idx = (py * w + px) * 4;
+      const [L, a, b] = rgbToLab(data[idx], data[idx + 1], data[idx + 2]);
+      const dL = (L - bgL) * 0.65;
+      const da = a - bgA;
+      const db = b - bgB;
+      const dE = Math.sqrt(dL * dL + da * da + db * db);
+      if (dE > thresh && L > 35) mask[gy * gw + gx] = 1;
+    }
+  }
+
+  const rawTop = new Float32Array(gw).fill(-1);
+  const rawBot = new Float32Array(gw).fill(-1);
+  let minGx = gw, maxGx = 0;
+
+  for (let gx = 2; gx < gw - 2; gx++) {
+    let top = -1, bot = -1;
+    for (let gy = 2; gy < gh - 2; gy++) {
+      if (mask[gy * gw + gx] && mask[(gy + 1) * gw + gx]) { top = gy * step; break; }
+    }
+    for (let gy = gh - 3; gy > 2; gy--) {
+      if (mask[gy * gw + gx] && mask[(gy - 1) * gw + gx]) { bot = gy * step; break; }
+    }
+    if (top !== -1 && bot !== -1 && (bot - top) > h * 0.2) {
+      rawTop[gx] = top;
+      rawBot[gx] = bot;
+      if (gx < minGx) minGx = gx;
+      if (gx > maxGx) maxGx = gx;
+    }
+  }
+
+  rawCtx.drawImage(sourceCanvas, 0, 0);
+
+  if (maxGx - minGx < gw * 0.15) {
+    statusText.textContent = 'ページ未検出（ΔE調整）';
+    return;
+  }
+
+  const M = 28;
+  const N = 16;
+  const colsData = [];
+
+  for (let i = 0; i <= M; i++) {
+    const u = i / M;
+    const gx = Math.round(minGx + (maxGx - minGx) * u);
+    let sumT = 0, sumB = 0, cnt = 0;
+    for (let k = -3; k <= 3; k++) {
+      const sx = Math.min(maxGx, Math.max(minGx, gx + k));
+      if (rawTop[sx] !== -1) {
+        sumT += rawTop[sx];
+        sumB += rawBot[sx];
+        cnt++;
+      }
+    }
+    const px = gx * step;
+    const topY = cnt > 0 ? sumT / cnt : h * 0.2;
+    const botY = cnt > 0 ? sumB / cnt : h * 0.8;
+    colsData.push({ u, x: px, topY, botY, height: botY - topY });
+  }
+
+  rawCtx.strokeStyle = '#00ffaa';
+  rawCtx.lineWidth = 3;
+  rawCtx.beginPath();
+  colsData.forEach((c, i) => i === 0 ? rawCtx.moveTo(c.x, c.topY) : rawCtx.lineTo(c.x, c.topY));
+  rawCtx.stroke();
+
+  rawCtx.beginPath();
+  colsData.forEach((c, i) => i === 0 ? rawCtx.moveTo(c.x, c.botY) : rawCtx.lineTo(c.x, c.botY));
+  rawCtx.stroke();
+
+  rawCtx.strokeStyle = '#ff6b6b';
+  rawCtx.beginPath();
+  rawCtx.moveTo(colsData[0].x, colsData[0].topY);
+  rawCtx.lineTo(colsData[0].x, colsData[0].botY);
+  rawCtx.moveTo(colsData[M].x, colsData[M].topY);
+  rawCtx.lineTo(colsData[M].x, colsData[M].botY);
+  rawCtx.stroke();
+
+  const depthScale = parseFloat(depthRange.value);
+  let maxApparentH = 0;
+  for (const c of colsData) if (c.height > maxApparentH) maxApparentH = c.height;
+
+  let cumulativeArc = 0;
+  for (let i = 0; i <= M; i++) {
+    const c = colsData[i];
+    const perspectiveRatio = Math.max(0, (maxApparentH / Math.max(10, c.height)) - 1.0);
+    c.z = perspectiveRatio * depthScale;
+    if (i > 0) {
+      const prev = colsData[i - 1];
+      const dx = c.x - prev.x;
+      const dz = c.z - prev.z;
+      cumulativeArc += Math.sqrt(dx * dx + dz * dz);
+    }
+    c.arcX = cumulativeArc;
+  }
+  const totalArcWidth = Math.max(1, cumulativeArc);
+
+  const vpConvergence = ((colsData[M].height - colsData[0].height) / maxApparentH * 100).toFixed(1);
+  metricText.textContent = `消失点収束差: ${vpConvergence}% ｜ 弧長展開率: ${(totalArcWidth / Math.max(1, colsData[M].x - colsData[0].x)).toFixed(2)}x`;
+
+  latestMeshState = { srcCanvas: sourceCanvas, colsData, M, N, totalArcWidth, maxApparentH };
+  render3DWireframeMesh(latestMeshState);
+  renderDewarpedFlat(latestMeshState);
+}
+
+// =========================================================================
+// 2. WebGL: UVあり3Dカーテンメッシュ ＋ ワイヤーフレーム
+// =========================================================================
+const gl3d = mesh3dCanvas.getContext('webgl');
+const vs3d = `
+  attribute vec3 a_pos;
+  attribute vec2 a_uv;
+  uniform mat4 u_mvp;
+  varying vec2 v_uv;
+  void main() {
+    gl_Position = u_mvp * vec4(a_pos, 1.0);
+    v_uv = a_uv;
+  }
+`;
+const fs3d = `
+  precision mediump float;
+  uniform sampler2D u_tex;
+  uniform int u_isWire;
+  varying vec2 v_uv;
+  void main() {
+    if (u_isWire == 1) {
+      gl_FragColor = vec4(0.0, 1.0, 0.75, 0.85);
+    } else {
+      gl_FragColor = texture2D(u_tex, v_uv);
+    }
+  }
+`;
+
+function compileProgram(gl, vs, fs) {
+  const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
+  const p = gl.createProgram();
+  gl.attachShader(p, mk(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  return p;
+}
+
+const prog3d = compileProgram(gl3d, vs3d, fs3d);
+gl3d.useProgram(prog3d);
+const loc3dPos = gl3d.getAttribLocation(prog3d, 'a_pos');
+const loc3dUv = gl3d.getAttribLocation(prog3d, 'a_uv');
+const loc3dMvp = gl3d.getUniformLocation(prog3d, 'u_mvp');
+const loc3dWire = gl3d.getUniformLocation(prog3d, 'u_isWire');
+
+const buf3dPos = gl3d.createBuffer();
+const buf3dUv = gl3d.createBuffer();
+const buf3dTriIdx = gl3d.createBuffer();
+const buf3dLineIdx = gl3d.createBuffer();
+const tex3d = gl3d.createTexture();
+
+function mat4Multiply(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      out[c * 4 + r] =
+        a[0 * 4 + r] * b[c * 4 + 0] +
+        a[1 * 4 + r] * b[c * 4 + 1] +
+        a[2 * 4 + r] * b[c * 4 + 2] +
+        a[3 * 4 + r] * b[c * 4 + 3];
+    }
+  }
+  return out;
+}
+function mat4Perspective(fovRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovRad / 2);
+  const nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+function mat4Translate(x, y, z) { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]); }
+function mat4RotateX(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]); }
+function mat4RotateY(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]); }
+
+function render3DWireframeMesh(state) {
+  const { srcCanvas, colsData, M, N } = state;
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+
+  const minX = colsData[0].x;
+  const maxX = colsData[M].x;
+  const spanX = Math.max(1, maxX - minX);
+  const midX = (minX + maxX) * 0.5;
+  const midY = h * 0.5;
+
+  let avgZ = 0;
+  for (const c of colsData) avgZ += c.z;
+  avgZ /= (M + 1);
+
+  const positions = [];
+  const uvs = [];
+  const triIndices = [];
+  const lineIndices = [];
+
+  for (let j = 0; j <= N; j++) {
+    const v = j / N;
+    for (let i = 0; i <= M; i++) {
+      const c = colsData[i];
+      const srcY = c.topY + (c.botY - c.topY) * v;
+      const nx = (c.x - midX) / (spanX * 0.55);
+      const ny = -(srcY - midY) / (spanX * 0.55);
+      const nz = -(c.z - avgZ) / (spanX * 0.55);
+
+      positions.push(nx, ny, nz);
+      uvs.push(c.x / w, srcY / h);
+    }
+  }
+
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < M; i++) {
+      const r1 = j * (M + 1);
+      const r2 = (j + 1) * (M + 1);
+      const a = r1 + i, b = r1 + i + 1, c = r2 + i, d = r2 + i + 1;
+      triIndices.push(a, c, b, b, c, d);
+      lineIndices.push(a, b, a, c);
+      if (i === M - 1) lineIndices.push(b, d);
+      if (j === N - 1) lineIndices.push(c, d);
+    }
+  }
+
+  gl3d.viewport(0, 0, mesh3dCanvas.width, mesh3dCanvas.height);
+  gl3d.clearColor(0.07, 0.08, 0.1, 1.0);
+  gl3d.clear(gl3d.COLOR_BUFFER_BIT | gl3d.DEPTH_BUFFER_BIT);
+  gl3d.enable(gl3d.DEPTH_TEST);
+
+  const aspect = mesh3dCanvas.width / mesh3dCanvas.height;
+  const proj = mat4Perspective(Math.PI / 4, aspect, 0.1, 20.0);
+  let view = mat4Translate(camState.panX, camState.panY, -camState.zoom);
+  view = mat4Multiply(view, mat4RotateX(camState.rotX));
+  view = mat4Multiply(view, mat4RotateY(camState.rotY));
+  const mvp = mat4Multiply(proj, view);
+
+  gl3d.useProgram(prog3d);
+  gl3d.uniformMatrix4fv(loc3dMvp, false, mvp);
+
+  gl3d.bindTexture(gl3d.TEXTURE_2D, tex3d);
+  gl3d.texParameteri(gl3d.TEXTURE_2D, gl3d.TEXTURE_WRAP_S, gl3d.CLAMP_TO_EDGE);
+  gl3d.texParameteri(gl3d.TEXTURE_2D, gl3d.TEXTURE_WRAP_T, gl3d.CLAMP_TO_EDGE);
+  gl3d.texParameteri(gl3d.TEXTURE_2D, gl3d.TEXTURE_MIN_FILTER, gl3d.LINEAR);
+  gl3d.texParameteri(gl3d.TEXTURE_2D, gl3d.TEXTURE_MAG_FILTER, gl3d.LINEAR);
+  gl3d.texImage2D(gl3d.TEXTURE_2D, 0, gl3d.RGBA, gl3d.RGBA, gl3d.UNSIGNED_BYTE, srcCanvas);
+
+  gl3d.bindBuffer(gl3d.ARRAY_BUFFER, buf3dPos);
+  gl3d.bufferData(gl3d.ARRAY_BUFFER, new Float32Array(positions), gl3d.DYNAMIC_DRAW);
+  gl3d.enableVertexAttribArray(loc3dPos);
+  gl3d.vertexAttribPointer(loc3dPos, 3, gl3d.FLOAT, false, 0, 0);
+
+  gl3d.bindBuffer(gl3d.ARRAY_BUFFER, buf3dUv);
+  gl3d.bufferData(gl3d.ARRAY_BUFFER, new Float32Array(uvs), gl3d.DYNAMIC_DRAW);
+  gl3d.enableVertexAttribArray(loc3dUv);
+  gl3d.vertexAttribPointer(loc3dUv, 2, gl3d.FLOAT, false, 0, 0);
+
+  gl3d.uniform1i(loc3dWire, 0);
+  gl3d.enable(gl3d.POLYGON_OFFSET_FILL);
+  gl3d.polygonOffset(1.0, 1.0);
+  gl3d.bindBuffer(gl3d.ELEMENT_ARRAY_BUFFER, buf3dTriIdx);
+  gl3d.bufferData(gl3d.ELEMENT_ARRAY_BUFFER, new Uint16Array(triIndices), gl3d.DYNAMIC_DRAW);
+  gl3d.drawElements(gl3d.TRIANGLES, triIndices.length, gl3d.UNSIGNED_SHORT, 0);
+  gl3d.disable(gl3d.POLYGON_OFFSET_FILL);
+
+  gl3d.uniform1i(loc3dWire, 1);
+  gl3d.bindBuffer(gl3d.ELEMENT_ARRAY_BUFFER, buf3dLineIdx);
+  gl3d.bufferData(gl3d.ELEMENT_ARRAY_BUFFER, new Uint16Array(lineIndices), gl3d.DYNAMIC_DRAW);
+  gl3d.drawElements(gl3d.LINES, lineIndices.length, gl3d.UNSIGNED_SHORT, 0);
+}
+
+let isDragging = false, dragMode = 'rotate', lastX = 0, lastY = 0, lastPinchDist = 0;
+mesh3dCanvas.addEventListener('contextmenu', e => e.preventDefault());
+mesh3dCanvas.addEventListener('mousedown', e => {
+  isDragging = true;
+  dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'rotate';
+  lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  if (dragMode === 'rotate') { camState.rotY += dx * 0.01; camState.rotX += dy * 0.01; }
+  else { camState.panX += dx * 0.003 * camState.zoom; camState.panY -= dy * 0.003 * camState.zoom; }
+  if (latestMeshState) render3DWireframeMesh(latestMeshState);
+});
+window.addEventListener('mouseup', () => { isDragging = false; });
+mesh3dCanvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  camState.zoom = Math.min(6.0, Math.max(0.7, camState.zoom + e.deltaY * 0.002));
+  if (latestMeshState) render3DWireframeMesh(latestMeshState);
+}, { passive: false });
+
+mesh3dCanvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (e.touches.length === 1) {
+    dragMode = 'rotate'; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+  } else if (e.touches.length === 2) {
+    dragMode = 'pan';
+    lastX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+    lastY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+    lastPinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  }
+}, { passive: false });
+
+mesh3dCanvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (e.touches.length === 1 && dragMode === 'rotate') {
+    const dx = e.touches[0].clientX - lastX, dy = e.touches[0].clientY - lastY;
+    lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+    camState.rotY += dx * 0.012; camState.rotX += dy * 0.012;
+  } else if (e.touches.length === 2) {
+    const cx = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+    const cy = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+    camState.panX += (cx - lastX) * 0.003 * camState.zoom;
+    camState.panY -= (cy - lastY) * 0.003 * camState.zoom;
+    lastX = cx; lastY = cy;
+    const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    if (lastPinchDist > 0) camState.zoom = Math.min(6.0, Math.max(0.7, camState.zoom * (lastPinchDist / Math.max(1, dist))));
+    lastPinchDist = dist;
+  }
+  if (latestMeshState) render3DWireframeMesh(latestMeshState);
+}, { passive: false });
+
+// =========================================================================
+// 3. WebGL: 平面化補正後レンダリング
+// =========================================================================
+const glFlat = flatCanvas.getContext('webgl', { preserveDrawingBuffer: true });
+const progFlat = compileProgram(glFlat, `
+  attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv;
+  void main() { gl_Position = vec4(a_pos, 0.0, 1.0); v_uv = a_uv; }
+`, `
+  precision mediump float; uniform sampler2D u_tex; varying vec2 v_uv;
+  void main() { gl_FragColor = texture2D(u_tex, v_uv); }
+`);
+glFlat.useProgram(progFlat);
+const locFlatPos = glFlat.getAttribLocation(progFlat, 'a_pos');
+const locFlatUv = glFlat.getAttribLocation(progFlat, 'a_uv');
+const bufFlatPos = glFlat.createBuffer(), bufFlatUv = glFlat.createBuffer(), bufFlatIdx = glFlat.createBuffer();
+const texFlat = glFlat.createTexture();
+
+function renderDewarpedFlat(state) {
+  const { srcCanvas, colsData, M, N, totalArcWidth } = state;
+  const w = srcCanvas.width, h = srcCanvas.height;
+  const positions = [], uvs = [], indices = [];
+
+  for (let j = 0; j <= N; j++) {
+    const v = j / N;
+    const ndcY = 0.94 - v * 1.88;
+    for (let i = 0; i <= M; i++) {
+      const c = colsData[i];
+      positions.push(-0.94 + (c.arcX / totalArcWidth) * 1.88, ndcY);
+      uvs.push(c.x / w, (c.topY + (c.botY - c.topY) * v) / h);
+    }
+  }
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < M; i++) {
+      const r1 = j * (M + 1), r2 = (j + 1) * (M + 1);
+      const a = r1 + i, b = r1 + i + 1, c = r2 + i, d = r2 + i + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  glFlat.viewport(0, 0, flatCanvas.width, flatCanvas.height);
+  glFlat.clearColor(0.08, 0.08, 0.08, 1.0);
+  glFlat.clear(glFlat.COLOR_BUFFER_BIT);
+
+  glFlat.bindTexture(glFlat.TEXTURE_2D, texFlat);
+  glFlat.texParameteri(glFlat.TEXTURE_2D, glFlat.TEXTURE_WRAP_S, glFlat.CLAMP_TO_EDGE);
+  glFlat.texParameteri(glFlat.TEXTURE_2D, glFlat.TEXTURE_WRAP_T, glFlat.CLAMP_TO_EDGE);
+  glFlat.texParameteri(glFlat.TEXTURE_2D, glFlat.TEXTURE_MIN_FILTER, glFlat.LINEAR);
+  glFlat.texParameteri(glFlat.TEXTURE_2D, glFlat.TEXTURE_MAG_FILTER, glFlat.LINEAR);
+  glFlat.texImage2D(glFlat.TEXTURE_2D, 0, glFlat.RGBA, glFlat.RGBA, glFlat.UNSIGNED_BYTE, srcCanvas);
+
+  glFlat.bindBuffer(glFlat.ARRAY_BUFFER, bufFlatPos);
+  glFlat.bufferData(glFlat.ARRAY_BUFFER, new Float32Array(positions), glFlat.DYNAMIC_DRAW);
+  glFlat.enableVertexAttribArray(locFlatPos);
+  glFlat.vertexAttribPointer(locFlatPos, 2, glFlat.FLOAT, false, 0, 0);
+
+  glFlat.bindBuffer(glFlat.ARRAY_BUFFER, bufFlatUv);
+  glFlat.bufferData(glFlat.ARRAY_BUFFER, new Float32Array(uvs), glFlat.DYNAMIC_DRAW);
+  glFlat.enableVertexAttribArray(locFlatUv);
+  glFlat.vertexAttribPointer(locFlatUv, 2, glFlat.FLOAT, false, 0, 0);
+
+  glFlat.bindBuffer(glFlat.ELEMENT_ARRAY_BUFFER, bufFlatIdx);
+  glFlat.bufferData(glFlat.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), glFlat.DYNAMIC_DRAW);
+  glFlat.drawElements(glFlat.TRIANGLES, indices.length, glFlat.UNSIGNED_SHORT, 0);
+}
+</script>
+</body>
+</html>
