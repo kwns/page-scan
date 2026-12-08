@@ -23,6 +23,18 @@
     flex-direction: column;
     gap: 12px;
   }
+  .js-status {
+    background: #742a2a;
+    color: #fed7d7;
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .js-status.ok {
+    background: #22543d;
+    color: #c6f6d5;
+  }
   .toolbar {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -36,17 +48,18 @@
     background: #2b6cb0;
     color: #fff;
     border: none;
-    padding: 10px 8px;
+    padding: 11px 8px;
     border-radius: 6px;
     font-size: 13px;
     font-weight: bold;
     cursor: pointer;
     text-align: center;
     touch-action: manipulation;
-    display: inline-block;
+    display: block;
+    width: 100%;
   }
-  button:active, .file-btn:active { background: #1e4e8c; }
-  button.secondary { background: #444; }
+  button:active, .file-btn:active { opacity: 0.8; }
+  button.secondary { background: #4a5568; }
   .file-btn { background: #6b46c1; grid-column: span 2; }
   button.accent { background: #2f855a; grid-column: span 2; }
   .sliders {
@@ -64,16 +77,6 @@
     gap: 8px;
   }
   .slider-row input[type="range"] { flex: 1; }
-  .error-banner {
-    grid-column: span 2;
-    background: #742a2a;
-    color: #fed7d7;
-    padding: 8px;
-    border-radius: 4px;
-    font-size: 12px;
-    line-height: 1.4;
-    display: none;
-  }
   .card {
     background: #1e1e1e;
     border-radius: 8px;
@@ -90,6 +93,7 @@
     font-size: 13px;
     font-weight: bold;
     color: #90cdf4;
+    gap: 6px;
   }
   .card-sub {
     font-size: 11px;
@@ -103,30 +107,44 @@
     border-radius: 4px;
     display: block;
   }
+  #rawCanvas {
+    touch-action: none; /* 指ドラッグで外側マスクを塗る際に画面スクロールを防止 */
+    cursor: crosshair;
+  }
   #mesh3dCanvas {
     touch-action: none;
     cursor: grab;
   }
-  #mesh3dCanvas:active { cursor: grabbing; }
   .mini-btn {
+    width: auto;
     padding: 4px 8px;
     font-size: 11px;
     background: #333;
+  }
+  .mini-btn.danger {
+    background: #742a2a;
+    color: #fed7d7;
   }
 </style>
 </head>
 <body>
 
 <div class="app-container">
+  <div id="jsStatus" class="js-status">
+    警告: JavaScriptが動作していません。ブラウザで開いてください。
+  </div>
+
   <div class="toolbar">
-    <button id="btnStartCam">リアルタイムカメラ起動</button>
-    <button id="btnTestImg" class="secondary">テスト画像生成</button>
-    <label class="file-btn">
-      写真を選択 / 標準カメラで撮影 (file://対応)
-      <input type="file" id="fileInput" accept="image/*" capture="environment" style="display:none;">
+    <button type="button" id="btnStartCam">リアルタイムカメラ</button>
+    <button type="button" id="btnTestImg" class="secondary">テスト画像生成</button>
+
+    <label class="file-btn" for="fileInput">
+      写真を選択 / 標準カメラで撮影
     </label>
-    <button id="btnCapture" class="accent">静止画キャプチャ / 再計算</button>
-    <div id="errorBanner" class="error-banner"></div>
+    <input type="file" id="fileInput" accept="image/*" style="display:none;">
+
+    <button type="button" id="btnCapture" class="accent">静止画キャプチャ / 再計算</button>
+
     <div class="sliders">
       <div class="slider-row">
         <span>色差閾値 (ΔE): <b id="threshVal">22</b></span>
@@ -136,14 +154,21 @@
         <span>3D湾曲深度: <b id="depthVal">140</b></span>
         <input type="range" id="depthRange" min="0" max="350" value="140">
       </div>
+      <div class="slider-row">
+        <span>外側ブラシ太さ: <b id="brushVal">24</b>px</span>
+        <input type="range" id="brushRange" min="8" max="60" value="24">
+      </div>
     </div>
   </div>
 
-  <!-- 1. 元画像 -->
+  <!-- 1. 元画像（ドラッグで外側指定） -->
   <div class="card">
     <div class="card-header">
-      <span>1. 元画像 ＆ 色差輪郭抽出</span>
-      <span class="card-sub" id="statusText">待機中</span>
+      <span>1. 元画像 ＆ 外側除外マスク</span>
+      <button type="button" id="btnClearMask" class="mini-btn danger">外側マスク消去</button>
+    </div>
+    <div class="card-sub">
+      <span id="statusText">待機中</span> ｜ <b>画像を指でなぞると外側（背景）として除外</b>
     </div>
     <canvas id="rawCanvas" width="640" height="480"></canvas>
   </div>
@@ -152,7 +177,7 @@
   <div class="card">
     <div class="card-header">
       <span>2. UVテクスチャ付き3Dワイヤーフレーム</span>
-      <button id="btnResetView" class="mini-btn">視点リセット</button>
+      <button type="button" id="btnResetView" class="mini-btn">視点リセット</button>
     </div>
     <div class="card-sub">1本指/左ドラッグ: 回転 ｜ 2本指/右ドラッグ: パン ｜ ピンチ/ホイール: ズーム</div>
     <canvas id="mesh3dCanvas" width="640" height="480"></canvas>
@@ -162,7 +187,7 @@
   <div class="card">
     <div class="card-header">
       <span>3. 平面化補正後 (Dewarped)</span>
-      <button id="btnSave" class="mini-btn">PNG保存</button>
+      <button type="button" id="btnSave" class="mini-btn">PNG保存</button>
     </div>
     <div class="card-sub" id="metricText">推定パラメータ: -</div>
     <canvas id="flatCanvas" width="640" height="480"></canvas>
@@ -172,6 +197,10 @@
 <video id="video" playsinline muted style="display:none;"></video>
 
 <script>
+const jsStatus = document.getElementById('jsStatus');
+jsStatus.classList.add('ok');
+jsStatus.textContent = 'システム稼働中 (JS OK) - ボタンを押して開始してください';
+
 const video = document.getElementById('video');
 const rawCanvas = document.getElementById('rawCanvas');
 const rawCtx = rawCanvas.getContext('2d', { willReadFrequently: true });
@@ -182,125 +211,249 @@ const threshRange = document.getElementById('threshRange');
 const threshVal = document.getElementById('threshVal');
 const depthRange = document.getElementById('depthRange');
 const depthVal = document.getElementById('depthVal');
+const brushRange = document.getElementById('brushRange');
+const brushVal = document.getElementById('brushVal');
 const statusText = document.getElementById('statusText');
 const metricText = document.getElementById('metricText');
-const errorBanner = document.getElementById('errorBanner');
 
 const sourceCanvas = document.createElement('canvas');
 sourceCanvas.width = 640;
 sourceCanvas.height = 480;
 const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
 
+// 外側強制除外マスク（解析グリッド解像度 step=2 で保持）
+const STEP = 2;
+let excludeGw = Math.floor(640 / STEP);
+let excludeGh = Math.floor(480 / STEP);
+let excludeMask = new Uint8Array(excludeGw * excludeGh);
+
+function resetExcludeMask(w, h) {
+  excludeGw = Math.floor(w / STEP);
+  excludeGh = Math.floor(h / STEP);
+  excludeMask = new Uint8Array(excludeGw * excludeGh);
+}
+
 let mode = 'none';
 let animId = null;
 let latestMeshState = null;
 
-function showError(msg) {
-  errorBanner.style.display = 'block';
-  errorBanner.textContent = msg;
-}
-function clearError() {
-  errorBanner.style.display = 'none';
-}
-
 const camState = { rotX: -0.45, rotY: 0.35, panX: 0.0, panY: 0.0, zoom: 2.3 };
-document.getElementById('btnResetView').onclick = () => {
+document.getElementById('btnResetView').addEventListener('click', () => {
   Object.assign(camState, { rotX: -0.45, rotY: 0.35, panX: 0.0, panY: 0.0, zoom: 2.3 });
   if (latestMeshState) render3DWireframeMesh(latestMeshState);
-};
+});
 
-threshRange.oninput = () => {
+document.getElementById('btnClearMask').addEventListener('click', () => {
+  excludeMask.fill(0);
+  if (mode !== 'none') processFrame();
+});
+
+threshRange.addEventListener('input', () => {
   threshVal.textContent = threshRange.value;
   if (mode === 'test' || mode === 'image') processFrame();
-};
-depthRange.oninput = () => {
+});
+depthRange.addEventListener('input', () => {
   depthVal.textContent = depthRange.value;
   if (mode === 'test' || mode === 'image') processFrame();
-};
+});
+brushRange.addEventListener('input', () => {
+  brushVal.textContent = brushRange.value;
+});
 
-// --- 1. リアルタイムカメラ起動（フォールバック＆詳細エラー診断付き） ---
-document.getElementById('btnStartCam').onclick = async () => {
-  clearError();
+// --- 元画像キャンバス上のドラッグで外側（背景）マスクをペイント ---
+let isPaintingMask = false;
+let prevPaintX = 0;
+let prevPaintY = 0;
+
+function getCanvasCoords(canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / Math.max(1, rect.width);
+  const scaleY = canvas.height / Math.max(1, rect.height);
+  return {
+    x: (clientX - rect.left) * scaleX,
+    y: (clientY - rect.top) * scaleY
+  };
+}
+
+function paintExcludeStroke(x0, y0, x1, y1) {
+  const radius = parseFloat(brushRange.value);
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(1, Math.ceil(dist / (radius * 0.35)));
+  const rGrid = Math.ceil(radius / STEP);
+  const rGridSq = rGrid * rGrid;
+
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const cx = Math.round((x0 + (x1 - x0) * t) / STEP);
+    const cy = Math.round((y0 + (y1 - y0) * t) / STEP);
+
+    const minGx = Math.max(0, cx - rGrid);
+    const maxGx = Math.min(excludeGw - 1, cx + rGrid);
+    const minGy = Math.max(0, cy - rGrid);
+    const maxGy = Math.min(excludeGh - 1, cy + rGrid);
+
+    for (let gy = minGy; gy <= maxGy; gy++) {
+      const dy = gy - cy;
+      for (let gx = minGx; gx <= maxGx; gx++) {
+        const dx = gx - cx;
+        if (dx * dx + dy * dy <= rGridSq) {
+          excludeMask[gy * excludeGw + gx] = 1;
+        }
+      }
+    }
+  }
+}
+
+rawCanvas.addEventListener('mousedown', (e) => {
+  if (mode === 'none') return;
+  isPaintingMask = true;
+  const pt = getCanvasCoords(rawCanvas, e.clientX, e.clientY);
+  prevPaintX = pt.x;
+  prevPaintY = pt.y;
+  paintExcludeStroke(pt.x, pt.y, pt.x, pt.y);
+  if (mode !== 'camera') processFrame();
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!isPaintingMask) return;
+  const pt = getCanvasCoords(rawCanvas, e.clientX, e.clientY);
+  paintExcludeStroke(prevPaintX, prevPaintY, pt.x, pt.y);
+  prevPaintX = pt.x;
+  prevPaintY = pt.y;
+  if (mode !== 'camera') processFrame();
+});
+
+window.addEventListener('mouseup', () => {
+  isPaintingMask = false;
+});
+
+rawCanvas.addEventListener('touchstart', (e) => {
+  if (mode === 'none') return;
+  e.preventDefault();
+  isPaintingMask = true;
+  const t = e.touches[0];
+  const pt = getCanvasCoords(rawCanvas, t.clientX, t.clientY);
+  prevPaintX = pt.x;
+  prevPaintY = pt.y;
+  paintExcludeStroke(pt.x, pt.y, pt.x, pt.y);
+  if (mode !== 'camera') processFrame();
+}, { passive: false });
+
+rawCanvas.addEventListener('touchmove', (e) => {
+  if (!isPaintingMask) return;
+  e.preventDefault();
+  const t = e.touches[0];
+  const pt = getCanvasCoords(rawCanvas, t.clientX, t.clientY);
+  paintExcludeStroke(prevPaintX, prevPaintY, pt.x, pt.y);
+  prevPaintX = pt.x;
+  prevPaintY = pt.y;
+  if (mode !== 'camera') processFrame();
+}, { passive: false });
+
+rawCanvas.addEventListener('touchend', () => {
+  isPaintingMask = false;
+});
+
+// --- 1. リアルタイムカメラ起動 ---
+document.getElementById('btnStartCam').addEventListener('click', async () => {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showError(
-      'この環境ではリアルタイムカメラAPIが無効です（スマホで file:// から直接開いている場合など）。' +
-      '上の紫色の「写真を選択 / 標準カメラで撮影」ボタンを使用するか、HTTPS / localhost 経由で開いてください。'
-    );
-    statusText.textContent = 'カメラAPI非対応環境';
+    statusText.textContent = '非対応(HTTPS必須)';
+    jsStatus.classList.remove('ok');
+    jsStatus.textContent = 'file:// 直開きではリアルタイムカメラが制限されます。「写真を選択 / 標準カメラで撮影」を使用してください。';
     return;
   }
-
   try {
-    let stream = null;
+    let stream;
     try {
-      // まず背面カメラ優先で試行
       stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
     } catch (_) {
-      // 失敗したら制約なしのデフォルトカメラで再試行
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
     }
-
     video.srcObject = stream;
     await video.play();
     const vw = video.videoWidth || 640;
     const vh = video.videoHeight || 480;
     sourceCanvas.width = rawCanvas.width = vw;
     sourceCanvas.height = rawCanvas.height = vh;
+    resetExcludeMask(vw, vh);
     mode = 'camera';
     statusText.textContent = `カメラ稼働中 (${vw}x${vh})`;
     startLoop();
   } catch (e) {
-    showError(`カメラ起動失敗 (${e.name}): ${e.message}。ブラウザのカメラ権限を確認するか、「写真を選択 / 標準カメラで撮影」をご利用ください。`);
-    statusText.textContent = 'カメラエラー';
+    statusText.textContent = 'カメラ起動失敗';
+    jsStatus.classList.remove('ok');
+    jsStatus.textContent = `カメラエラー (${e.name}): ${e.message}`;
   }
-};
+});
 
-// --- 画像ファイル / OS標準カメラからの読み込み（file://でも動作） ---
-document.getElementById('fileInput').onchange = (e) => {
+// --- 写真選択 / カメラ撮影 ---
+document.getElementById('fileInput').addEventListener('change', async (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
-  clearError();
   if (animId) cancelAnimationFrame(animId);
+  statusText.textContent = '画像デコード中...';
 
-  const img = new Image();
-  img.onload = () => {
-    // 処理速度確保のため長辺を最大960pxにリサイズして取り込み
-    const maxDim = 960;
-    let w = img.width;
-    let h = img.height;
-    if (Math.max(w, h) > maxDim) {
-      const scale = maxDim / Math.max(w, h);
-      w = Math.round(w * scale);
-      h = Math.round(h * scale);
+  try {
+    let w, h, drawable;
+    if (window.createImageBitmap) {
+      const bmp = await createImageBitmap(file);
+      const maxDim = 960;
+      const scale = Math.max(bmp.width, bmp.height) > maxDim ? maxDim / Math.max(bmp.width, bmp.height) : 1;
+      w = Math.round(bmp.width * scale);
+      h = Math.round(bmp.height * scale);
+      drawable = bmp;
+    } else {
+      const img = await new Promise((res, rej) => {
+        const i = new Image();
+        i.onload = () => res(i);
+        i.onerror = rej;
+        i.src = URL.createObjectURL(file);
+      });
+      const maxDim = 960;
+      const scale = Math.max(img.width, img.height) > maxDim ? maxDim / Math.max(img.width, img.height) : 1;
+      w = Math.round(img.width * scale);
+      h = Math.round(img.height * scale);
+      drawable = img;
     }
+
     sourceCanvas.width = rawCanvas.width = w;
     sourceCanvas.height = rawCanvas.height = h;
-    sourceCtx.drawImage(img, 0, 0, w, h);
-    mode = 'image';
-    statusText.textContent = `画像読込完了 (${w}x${h})`;
-    processFrame();
-    URL.revokeObjectURL(img.src);
-  };
-  img.src = URL.createObjectURL(file);
-};
+    resetExcludeMask(w, h);
+    sourceCtx.drawImage(drawable, 0, 0, w, h);
+    if (drawable.close) drawable.close();
 
-// --- テスト用湾曲ページ画像生成 ---
-document.getElementById('btnTestImg').onclick = () => {
-  clearError();
+    e.target.value = '';
+    mode = 'image';
+    statusText.textContent = `読込完了 (${w}x${h})`;
+    processFrame();
+  } catch (err) {
+    statusText.textContent = '読込エラー: ' + err.message;
+  }
+});
+
+// --- テスト用湾曲ページ画像生成（オーバースキャン誘発用の指・反射付き） ---
+document.getElementById('btnTestImg').addEventListener('click', () => {
   mode = 'test';
   if (animId) cancelAnimationFrame(animId);
   const w = 640, h = 480;
   sourceCanvas.width = rawCanvas.width = w;
   sourceCanvas.height = rawCanvas.height = h;
+  resetExcludeMask(w, h);
 
   sourceCtx.fillStyle = '#36281e';
   sourceCtx.fillRect(0, 0, w, h);
 
+  // 右下に机の明るい反射（オーバースキャンしやすい曖昧領域）を配置
+  sourceCtx.fillStyle = '#c8b8a6';
+  sourceCtx.beginPath();
+  sourceCtx.ellipse(540, 420, 65, 30, -0.2, 0, Math.PI * 2);
+  sourceCtx.fill();
+
   const cols = 60;
-  const x0 = 95, x1 = 555;
+  const x0 = 95, x1 = 540;
   for (let i = 0; i < cols; i++) {
     const u0 = i / cols;
     const u1 = (i + 1) / cols;
@@ -310,9 +463,9 @@ document.getElementById('btnTestImg').onclick = () => {
     const curve0 = Math.sin(u0 * Math.PI) * 42 - (1 - u0) * 30;
     const curve1 = Math.sin(u1 * Math.PI) * 42 - (1 - u1) * 30;
     const top0 = 90 - curve0 + u0 * 15;
-    const bot0 = 410 - curve0 * 0.7 - u0 * 20;
+    const bot0 = 400 - curve0 * 0.7 - u0 * 20;
     const top1 = 90 - curve1 + u1 * 15;
-    const bot1 = 410 - curve1 * 0.7 - u1 * 20;
+    const bot1 = 400 - curve1 * 0.7 - u1 * 20;
 
     const shade = Math.floor(225 + Math.sin(u0 * Math.PI) * 25 - (1 - u0) * 38);
     sourceCtx.fillStyle = `rgb(${shade}, ${shade - 4}, ${shade - 12})`;
@@ -340,16 +493,24 @@ document.getElementById('btnTestImg').onclick = () => {
   }
   statusText.textContent = 'テスト画像生成完了';
   processFrame();
-};
+});
 
-document.getElementById('btnCapture').onclick = () => {
+document.getElementById('btnCapture').addEventListener('click', () => {
   if (mode === 'camera') {
+    // キャプチャ時に静止画モードへ移行して指でマスク調整できるようにする
     sourceCtx.drawImage(video, 0, 0, sourceCanvas.width, sourceCanvas.height);
+    if (animId) cancelAnimationFrame(animId);
+    mode = 'image';
+    statusText.textContent = '静止画キャプチャ完了（なぞって調整可）';
+  }
+  if (mode === 'none') {
+    statusText.textContent = '先に画像またはテストを生成';
+    return;
   }
   processFrame();
-};
+});
 
-document.getElementById('btnSave').onclick = () => {
+document.getElementById('btnSave').addEventListener('click', () => {
   flatCanvas.toBlob(blob => {
     if (!blob) return;
     const a = document.createElement('a');
@@ -357,7 +518,7 @@ document.getElementById('btnSave').onclick = () => {
     a.download = 'dewarped_page.png';
     a.click();
   }, 'image/png');
-};
+});
 
 function startLoop() {
   const loop = () => {
@@ -385,15 +546,64 @@ function rgbToLab(r, g, b) {
   return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
 }
 
+// 最大連結成分のみを残して孤立ノイズのオーバースキャンを抑制
+function keepLargestComponent(mask, gw, gh) {
+  const visited = new Uint8Array(gw * gh);
+  const queue = new Int32Array(gw * gh);
+  let bestCount = 0;
+  let bestRoot = -1;
+
+  for (let i = 0; i < gw * gh; i++) {
+    if (mask[i] === 1 && !visited[i]) {
+      let head = 0, tail = 0;
+      queue[tail++] = i;
+      visited[i] = 1;
+      while (head < tail) {
+        const curr = queue[head++];
+        const cx = curr % gw;
+        const cy = (curr - cx) / gw;
+        if (cx > 0 && mask[curr - 1] && !visited[curr - 1]) { visited[curr - 1] = 1; queue[tail++] = curr - 1; }
+        if (cx + 1 < gw && mask[curr + 1] && !visited[curr + 1]) { visited[curr + 1] = 1; queue[tail++] = curr + 1; }
+        if (cy > 0 && mask[curr - gw] && !visited[curr - gw]) { visited[curr - gw] = 1; queue[tail++] = curr - gw; }
+        if (cy + 1 < gh && mask[curr + gw] && !visited[curr + gw]) { visited[curr + gw] = 1; queue[tail++] = curr + gw; }
+      }
+      if (tail > bestCount) {
+        bestCount = tail;
+        bestRoot = i;
+      }
+    }
+  }
+
+  if (bestRoot === -1) return;
+  visited.fill(0);
+  let head = 0, tail = 0;
+  queue[tail++] = bestRoot;
+  visited[bestRoot] = 1;
+  while (head < tail) {
+    const curr = queue[head++];
+    const cx = curr % gw;
+    const cy = (curr - cx) / gw;
+    if (cx > 0 && mask[curr - 1] && !visited[curr - 1]) { visited[curr - 1] = 1; queue[tail++] = curr - 1; }
+    if (cx + 1 < gw && mask[curr + 1] && !visited[curr + 1]) { visited[curr + 1] = 1; queue[tail++] = curr + 1; }
+    if (cy > 0 && mask[curr - gw] && !visited[curr - gw]) { visited[curr - gw] = 1; queue[tail++] = curr - gw; }
+    if (cy + 1 < gh && mask[curr + gw] && !visited[curr + gw]) { visited[curr + gw] = 1; queue[tail++] = curr + gw; }
+  }
+  for (let i = 0; i < gw * gh; i++) {
+    mask[i] = visited[i];
+  }
+}
+
 function processFrame() {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
   const imgData = sourceCtx.getImageData(0, 0, w, h);
   const data = imgData.data;
 
-  const step = 2;
-  const gw = Math.floor(w / step);
-  const gh = Math.floor(h / step);
+  const gw = Math.floor(w / STEP);
+  const gh = Math.floor(h / STEP);
+  if (gw !== excludeGw || gh !== excludeGh) {
+    resetExcludeMask(w, h);
+  }
   const mask = new Uint8Array(gw * gh);
 
   const samplePts = [[4, 4], [w - 5, 4], [4, h - 5], [w - 5, h - 5]];
@@ -408,18 +618,25 @@ function processFrame() {
   const thresh = parseFloat(threshRange.value);
 
   for (let gy = 0; gy < gh; gy++) {
-    const py = gy * step;
+    const py = gy * STEP;
     for (let gx = 0; gx < gw; gx++) {
-      const px = gx * step;
+      const mIdx = gy * gw + gx;
+      // ユーザーがドラッグして外側指定した領域は強制的に除外
+      if (excludeMask[mIdx]) continue;
+
+      const px = gx * STEP;
       const idx = (py * w + px) * 4;
       const [L, a, b] = rgbToLab(data[idx], data[idx + 1], data[idx + 2]);
       const dL = (L - bgL) * 0.65;
       const da = a - bgA;
       const db = b - bgB;
       const dE = Math.sqrt(dL * dL + da * da + db * db);
-      if (dE > thresh && L > 35) mask[gy * gw + gx] = 1;
+      if (dE > thresh && L > 35) mask[mIdx] = 1;
     }
   }
+
+  // ユーザーがマスクで分断した孤立片やノイズを除去
+  keepLargestComponent(mask, gw, gh);
 
   const rawTop = new Float32Array(gw).fill(-1);
   const rawBot = new Float32Array(gw).fill(-1);
@@ -428,10 +645,10 @@ function processFrame() {
   for (let gx = 2; gx < gw - 2; gx++) {
     let top = -1, bot = -1;
     for (let gy = 2; gy < gh - 2; gy++) {
-      if (mask[gy * gw + gx] && mask[(gy + 1) * gw + gx]) { top = gy * step; break; }
+      if (mask[gy * gw + gx] && mask[(gy + 1) * gw + gx]) { top = gy * STEP; break; }
     }
     for (let gy = gh - 3; gy > 2; gy--) {
-      if (mask[gy * gw + gx] && mask[(gy - 1) * gw + gx]) { bot = gy * step; break; }
+      if (mask[gy * gw + gx] && mask[(gy - 1) * gw + gx]) { bot = gy * STEP; break; }
     }
     if (top !== -1 && bot !== -1 && (bot - top) > h * 0.2) {
       rawTop[gx] = top;
@@ -441,10 +658,26 @@ function processFrame() {
     }
   }
 
+  // 1. 元画像描画 ＋ 外側除外マスク（半透明赤）の可視化
   rawCtx.drawImage(sourceCanvas, 0, 0);
 
+  let hasExclude = false;
+  for (let i = 0; i < excludeMask.length; i++) {
+    if (excludeMask[i]) { hasExclude = true; break; }
+  }
+  if (hasExclude) {
+    rawCtx.fillStyle = 'rgba(255, 65, 65, 0.42)';
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        if (excludeMask[gy * gw + gx]) {
+          rawCtx.fillRect(gx * STEP, gy * STEP, STEP, STEP);
+        }
+      }
+    }
+  }
+
   if (maxGx - minGx < gw * 0.15) {
-    statusText.textContent = 'ページ未検出（ΔE調整）';
+    statusText.textContent = 'ページ未検出（ΔE調整 or マスク消去）';
     return;
   }
 
@@ -456,7 +689,7 @@ function processFrame() {
     const u = i / M;
     const gx = Math.round(minGx + (maxGx - minGx) * u);
     let sumT = 0, sumB = 0, cnt = 0;
-    for (let k = -3; k <= 3; k++) {
+    for (let k = -2; k <= 2; k++) {
       const sx = Math.min(maxGx, Math.max(minGx, gx + k));
       if (rawTop[sx] !== -1) {
         sumT += rawTop[sx];
@@ -464,7 +697,7 @@ function processFrame() {
         cnt++;
       }
     }
-    const px = gx * step;
+    const px = gx * STEP;
     const topY = cnt > 0 ? sumT / cnt : h * 0.2;
     const botY = cnt > 0 ? sumB / cnt : h * 0.8;
     colsData.push({ u, x: px, topY, botY, height: botY - topY });
@@ -519,30 +752,6 @@ function processFrame() {
 // 2. WebGL: UVあり3Dカーテンメッシュ ＋ ワイヤーフレーム
 // =========================================================================
 const gl3d = mesh3dCanvas.getContext('webgl');
-const vs3d = `
-  attribute vec3 a_pos;
-  attribute vec2 a_uv;
-  uniform mat4 u_mvp;
-  varying vec2 v_uv;
-  void main() {
-    gl_Position = u_mvp * vec4(a_pos, 1.0);
-    v_uv = a_uv;
-  }
-`;
-const fs3d = `
-  precision mediump float;
-  uniform sampler2D u_tex;
-  uniform int u_isWire;
-  varying vec2 v_uv;
-  void main() {
-    if (u_isWire == 1) {
-      gl_FragColor = vec4(0.0, 1.0, 0.75, 0.85);
-    } else {
-      gl_FragColor = texture2D(u_tex, v_uv);
-    }
-  }
-`;
-
 function compileProgram(gl, vs, fs) {
   const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
   const p = gl.createProgram();
@@ -552,36 +761,35 @@ function compileProgram(gl, vs, fs) {
   return p;
 }
 
-const prog3d = compileProgram(gl3d, vs3d, fs3d);
+const prog3d = compileProgram(gl3d, `
+  attribute vec3 a_pos; attribute vec2 a_uv; uniform mat4 u_mvp; varying vec2 v_uv;
+  void main() { gl_Position = u_mvp * vec4(a_pos, 1.0); v_uv = a_uv; }
+`, `
+  precision mediump float; uniform sampler2D u_tex; uniform int u_isWire; varying vec2 v_uv;
+  void main() { gl_FragColor = (u_isWire == 1) ? vec4(0.0, 1.0, 0.75, 0.85) : texture2D(u_tex, v_uv); }
+`);
 gl3d.useProgram(prog3d);
 const loc3dPos = gl3d.getAttribLocation(prog3d, 'a_pos');
 const loc3dUv = gl3d.getAttribLocation(prog3d, 'a_uv');
 const loc3dMvp = gl3d.getUniformLocation(prog3d, 'u_mvp');
 const loc3dWire = gl3d.getUniformLocation(prog3d, 'u_isWire');
 
-const buf3dPos = gl3d.createBuffer();
-const buf3dUv = gl3d.createBuffer();
-const buf3dTriIdx = gl3d.createBuffer();
-const buf3dLineIdx = gl3d.createBuffer();
+const buf3dPos = gl3d.createBuffer(), buf3dUv = gl3d.createBuffer();
+const buf3dTriIdx = gl3d.createBuffer(), buf3dLineIdx = gl3d.createBuffer();
 const tex3d = gl3d.createTexture();
 
 function mat4Multiply(a, b) {
   const out = new Float32Array(16);
   for (let c = 0; c < 4; c++) {
     for (let r = 0; r < 4; r++) {
-      out[c * 4 + r] =
-        a[0 * 4 + r] * b[c * 4 + 0] +
-        a[1 * 4 + r] * b[c * 4 + 1] +
-        a[2 * 4 + r] * b[c * 4 + 2] +
-        a[3 * 4 + r] * b[c * 4 + 3];
+      out[c * 4 + r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
     }
   }
   return out;
 }
 function mat4Perspective(fovRad, aspect, near, far) {
-  const f = 1.0 / Math.tan(fovRad / 2);
-  const nf = 1 / (near - far);
-  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+  const f = 1.0 / Math.tan(fovRad / 2), nf = 1 / (near - far);
+  return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
 }
 function mat4Translate(x, y, z) { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]); }
 function mat4RotateX(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]); }
@@ -589,42 +797,27 @@ function mat4RotateY(a) { const c = Math.cos(a), s = Math.sin(a); return new Flo
 
 function render3DWireframeMesh(state) {
   const { srcCanvas, colsData, M, N } = state;
-  const w = srcCanvas.width;
-  const h = srcCanvas.height;
-
-  const minX = colsData[0].x;
-  const maxX = colsData[M].x;
+  const w = srcCanvas.width, h = srcCanvas.height;
+  const minX = colsData[0].x, maxX = colsData[M].x;
   const spanX = Math.max(1, maxX - minX);
-  const midX = (minX + maxX) * 0.5;
-  const midY = h * 0.5;
-
+  const midX = (minX + maxX) * 0.5, midY = h * 0.5;
   let avgZ = 0;
   for (const c of colsData) avgZ += c.z;
   avgZ /= (M + 1);
 
-  const positions = [];
-  const uvs = [];
-  const triIndices = [];
-  const lineIndices = [];
-
+  const positions = [], uvs = [], triIndices = [], lineIndices = [];
   for (let j = 0; j <= N; j++) {
     const v = j / N;
     for (let i = 0; i <= M; i++) {
       const c = colsData[i];
       const srcY = c.topY + (c.botY - c.topY) * v;
-      const nx = (c.x - midX) / (spanX * 0.55);
-      const ny = -(srcY - midY) / (spanX * 0.55);
-      const nz = -(c.z - avgZ) / (spanX * 0.55);
-
-      positions.push(nx, ny, nz);
+      positions.push((c.x - midX)/(spanX*0.55), -(srcY - midY)/(spanX*0.55), -(c.z - avgZ)/(spanX*0.55));
       uvs.push(c.x / w, srcY / h);
     }
   }
-
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < M; i++) {
-      const r1 = j * (M + 1);
-      const r2 = (j + 1) * (M + 1);
+      const r1 = j * (M + 1), r2 = (j + 1) * (M + 1);
       const a = r1 + i, b = r1 + i + 1, c = r2 + i, d = r2 + i + 1;
       triIndices.push(a, c, b, b, c, d);
       lineIndices.push(a, b, a, c);
@@ -638,8 +831,7 @@ function render3DWireframeMesh(state) {
   gl3d.clear(gl3d.COLOR_BUFFER_BIT | gl3d.DEPTH_BUFFER_BIT);
   gl3d.enable(gl3d.DEPTH_TEST);
 
-  const aspect = mesh3dCanvas.width / mesh3dCanvas.height;
-  const proj = mat4Perspective(Math.PI / 4, aspect, 0.1, 20.0);
+  const proj = mat4Perspective(Math.PI / 4, mesh3dCanvas.width / mesh3dCanvas.height, 0.1, 20.0);
   let view = mat4Translate(camState.panX, camState.panY, -camState.zoom);
   view = mat4Multiply(view, mat4RotateX(camState.rotX));
   view = mat4Multiply(view, mat4RotateY(camState.rotY));
