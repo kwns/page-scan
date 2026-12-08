@@ -3,81 +3,175 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Book Dewarp Mobile Scanner (Curvature-Adaptive Mesh)</title>
+<title>Book Dewarp Mobile Scanner (3-Tab UI)</title>
 <style>
   * { box-sizing: border-box; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: #121212;
+    background: #0f1115;
     color: #eee;
     margin: 0;
-    padding: 10px;
+    padding: 8px;
     display: flex;
     flex-direction: column;
     align-items: center;
   }
   .app-container {
     width: 100%;
-    max-width: 520px;
+    max-width: 600px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-  }
-  .toolbar {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
     gap: 8px;
-    background: #1f1f1f;
-    padding: 10px;
-    border-radius: 8px;
-    border: 1px solid #333;
+  }
+  /* 上部入力バー */
+  .top-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.3fr;
+    gap: 6px;
   }
   button, .file-btn {
     background: #2b6cb0;
     color: #fff;
     border: none;
-    padding: 11px 8px;
+    padding: 10px 6px;
     border-radius: 6px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: bold;
     cursor: pointer;
     text-align: center;
     touch-action: manipulation;
-    display: block;
-    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   button:active, .file-btn:active { opacity: 0.8; }
   button.secondary { background: #4a5568; }
-  .file-btn { background: #6b46c1; grid-column: span 2; }
-  button.snap { background: #d69e2e; color: #111; }
-  button.accent { background: #2f855a; }
+  .file-btn { background: #6b46c1; }
+
+  /* 3タブナビゲーション */
+  .tab-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 4px;
+    background: #1a1d24;
+    padding: 4px;
+    border-radius: 8px;
+    border: 1px solid #2d3748;
+  }
+  .tab-btn {
+    background: transparent;
+    color: #a0aec0;
+    padding: 10px 4px;
+    font-size: 13px;
+    border-radius: 6px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .tab-btn.active {
+    background: #3182ce;
+    color: #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  }
+
+  /* タブパネル */
+  .tab-panel {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    background: #181b20;
+    border-radius: 8px;
+    padding: 8px;
+    border: 1px solid #2d3748;
+  }
+  .tab-panel.active {
+    display: flex;
+  }
+
+  .panel-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    justify-content: space-between;
+  }
   .mode-switch {
-    grid-column: span 2;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    background: #141414;
-    padding: 4px;
+    gap: 4px;
+    background: #101216;
+    padding: 3px;
     border-radius: 6px;
+    flex: 1;
+    min-width: 200px;
   }
   .mode-btn {
     padding: 7px 6px;
     font-size: 12px;
     background: transparent;
-    color: #aaa;
+    color: #a0aec0;
   }
   .mode-btn.active {
     background: #2d3748;
     color: #fff;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+  }
+  button.snap { background: #d69e2e; color: #111; padding: 8px 10px; }
+  button.accent { background: #2f855a; padding: 8px 10px; }
+  .mini-btn {
+    padding: 7px 9px;
+    font-size: 11px;
+    background: #2d3748;
+  }
+  .mini-btn.danger { background: #742a2a; color: #fed7d7; }
+
+  /* キャンバスを画面いっぱいに大きく確保 */
+  .canvas-wrap {
+    width: 100%;
+    background: #000;
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #333;
+  }
+  canvas {
+    width: 100%;
+    height: auto;
+    max-height: 68vh;
+    object-fit: contain;
+    display: block;
+  }
+  #rawCanvas { touch-action: none; cursor: crosshair; }
+  #mesh3dCanvas { touch-action: none; cursor: grab; aspect-ratio: 4 / 3; }
+  #flatCanvas { aspect-ratio: 4 / 3; }
+
+  .status-bar {
+    font-size: 11px;
+    color: #90cdf4;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* 折りたたみ詳細スライダー */
+  details.settings-box {
+    background: #14171c;
+    border: 1px solid #2d3748;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  details.settings-box summary {
+    cursor: pointer;
+    font-weight: bold;
+    color: #cbd5e0;
+    user-select: none;
   }
   .sliders {
-    grid-column: span 2;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin-top: 2px;
-    font-size: 12px;
+    gap: 8px;
+    margin-top: 8px;
   }
   .slider-row {
     display: flex;
@@ -86,126 +180,111 @@
     gap: 8px;
   }
   .slider-row input[type="range"] { flex: 1; }
-  .card {
-    background: #1e1e1e;
-    border-radius: 8px;
-    padding: 8px;
-    border: 1px solid #333;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 13px;
-    font-weight: bold;
-    color: #90cdf4;
-    gap: 6px;
-  }
-  .card-sub {
-    font-size: 11px;
-    color: #aaa;
-    line-height: 1.35;
-  }
-  canvas {
-    width: 100%;
-    height: auto;
-    background: #000;
-    border-radius: 4px;
-    display: block;
-  }
-  #rawCanvas { touch-action: none; cursor: crosshair; }
-  #mesh3dCanvas { touch-action: none; cursor: grab; }
-  .mini-btn {
-    width: auto;
-    padding: 4px 8px;
-    font-size: 11px;
-    background: #333;
-  }
-  .mini-btn.danger { background: #742a2a; color: #fed7d7; }
 </style>
 </head>
 <body>
 
 <div class="app-container">
-  <div class="toolbar">
-    <button type="button" id="btnStartCam">リアルタイムカメラ</button>
-    <button type="button" id="btnTestImg" class="secondary">見開きサンプル生成</button>
-
-    <label class="file-btn" for="fileInput">
-      写真を選択 / 標準カメラで撮影
-    </label>
+  <!-- 画像ソース選択 -->
+  <div class="top-actions">
+    <button type="button" id="btnStartCam">カメラ起動</button>
+    <button type="button" id="btnTestImg" class="secondary">サンプル生成</button>
+    <label class="file-btn" for="fileInput">写真選択 / 撮影</label>
     <input type="file" id="fileInput" accept="image/*" style="display:none;">
-
-    <div class="mode-switch">
-      <button type="button" id="modeDragBtn" class="mode-btn active">① 頂点・縁の調整</button>
-      <button type="button" id="modeMaskBtn" class="mode-btn">② 外側除外ペイント</button>
-    </div>
-
-    <button type="button" id="btnTraceEdge" class="snap">全辺曲率リサンプル＆一点吸着</button>
-    <button type="button" id="btnCapture" class="accent">静止画確定 / 再計算</button>
-
-    <div class="sliders">
-      <div class="slider-row">
-        <span>曲率密度集中度: <b id="curvVal">14</b></span>
-        <input type="range" id="curvRange" min="0" max="40" value="14">
-      </div>
-      <div class="slider-row">
-        <span>一点吸着探索幅: <b id="snapVal">10</b>px</span>
-        <input type="range" id="snapRange" min="2" max="24" value="10">
-      </div>
-      <div class="slider-row">
-        <span>大域探索幅: <b id="searchVal">34</b>px</span>
-        <input type="range" id="searchRange" min="10" max="75" value="34">
-      </div>
-      <div class="slider-row">
-        <span>3D湾曲深度: <b id="depthVal">165</b></span>
-        <input type="range" id="depthRange" min="0" max="400" value="165">
-      </div>
-      <div class="slider-row">
-        <span>抽出対象:</span>
-        <select id="pageTarget" style="flex:1; padding:4px; background:#2d3748; color:#fff; border:1px solid #4a5568; border-radius:4px;">
-          <option value="both">見開き全体（左＋右ページ）</option>
-          <option value="right">右ページのみ</option>
-          <option value="left">左ページのみ</option>
-        </select>
-      </div>
-    </div>
   </div>
 
-  <!-- 1. 元画像（曲率適応密度＋一点法線吸着メッシュ） -->
-  <div class="card">
-    <div class="card-header">
-      <span>1. 元画像 ＆ 曲率適応メッシュ</span>
+  <!-- 3タブ切り替えバー -->
+  <div class="tab-bar">
+    <button type="button" class="tab-btn active" data-tab="edit">1. 編集</button>
+    <button type="button" class="tab-btn" data-tab="poly">2. ポリゴンカメラ</button>
+    <button type="button" class="tab-btn" data-tab="result">3. 完成</button>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- タブ1: 編集（大画面キャンバス＋境界内クランプ制御点）       -->
+  <!-- ========================================================= -->
+  <div id="tab-edit" class="tab-panel active">
+    <div class="panel-toolbar">
+      <div class="mode-switch">
+        <button type="button" id="modeDragBtn" class="mode-btn active">頂点・縁の移動</button>
+        <button type="button" id="modeMaskBtn" class="mode-btn">外側除外ペイント</button>
+      </div>
+      <button type="button" id="btnTraceEdge" class="snap">自動吸着</button>
+      <button type="button" id="btnCapture" class="accent">静止画確定</button>
+    </div>
+
+    <div class="status-bar">
+      <span id="statusText">待機中: 写真選択またはサンプル生成</span>
       <div style="display:flex; gap:4px;">
         <button type="button" id="btnClearMask" class="mini-btn danger">除外消去</button>
         <button type="button" id="btnResetCage" class="mini-btn">枠リセット</button>
       </div>
     </div>
-    <div class="card-sub" id="statusText">待機中: 写真読込またはサンプル生成を押してください</div>
-    <canvas id="rawCanvas" width="640" height="480"></canvas>
+
+    <div class="canvas-wrap">
+      <canvas id="rawCanvas" width="640" height="480"></canvas>
+    </div>
+
+    <details class="settings-box">
+      <summary>抽出対象・吸着パラメータ調整</summary>
+      <div class="sliders">
+        <div class="slider-row">
+          <span>抽出対象:</span>
+          <select id="pageTarget" style="flex:1; padding:5px; background:#2d3748; color:#fff; border:1px solid #4a5568; border-radius:4px;">
+            <option value="both">見開き全体（左＋右ページ）</option>
+            <option value="right">右ページのみ</option>
+            <option value="left">左ページのみ</option>
+          </select>
+        </div>
+        <div class="slider-row">
+          <span>曲率密度集中度: <b id="curvVal">14</b></span>
+          <input type="range" id="curvRange" min="0" max="40" value="14">
+        </div>
+        <div class="slider-row">
+          <span>一点吸着探索幅: <b id="snapVal">10</b>px</span>
+          <input type="range" id="snapRange" min="2" max="24" value="10">
+        </div>
+        <div class="slider-row">
+          <span>大域探索幅: <b id="searchVal">34</b>px</span>
+          <input type="range" id="searchRange" min="10" max="75" value="34">
+        </div>
+      </div>
+    </details>
   </div>
 
-  <!-- 2. UVありワイヤーフレーム（回転・パン可能） -->
-  <div class="card">
-    <div class="card-header">
-      <span>2. UVテクスチャ付き3Dワイヤーフレーム</span>
+  <!-- ========================================================= -->
+  <!-- タブ2: ポリゴンカメラ（UV付き3Dカーテンメッシュ検証）     -->
+  <!-- ========================================================= -->
+  <div id="tab-poly" class="tab-panel">
+    <div class="panel-toolbar">
+      <span style="font-size:12px; color:#a0aec0;">1本指: 回転 / 2本指: パン / ピンチ: ズーム</span>
       <button type="button" id="btnResetView" class="mini-btn">視点リセット</button>
     </div>
-    <div class="card-sub">1本指/左ドラッグ: 回転 ｜ 2本指/右ドラッグ: パン ｜ ピンチ/ホイール: ズーム</div>
-    <canvas id="mesh3dCanvas" width="640" height="480"></canvas>
+
+    <div class="canvas-wrap">
+      <canvas id="mesh3dCanvas" width="640" height="480"></canvas>
+    </div>
+
+    <div class="sliders" style="background:#14171c; padding:8px; border-radius:6px; border:1px solid #2d3748;">
+      <div class="slider-row">
+        <span>3D湾曲深度: <b id="depthVal">165</b></span>
+        <input type="range" id="depthRange" min="0" max="400" value="165">
+      </div>
+    </div>
   </div>
 
-  <!-- 3. 平面実施後 -->
-  <div class="card">
-    <div class="card-header">
-      <span>3. 平面化補正後 (Dewarped)</span>
-      <button type="button" id="btnSave" class="mini-btn">PNG保存</button>
+  <!-- ========================================================= -->
+  <!-- タブ3: 完成（平面化補正後＋PNG保存）                       -->
+  <!-- ========================================================= -->
+  <div id="tab-result" class="tab-panel">
+    <div class="panel-toolbar">
+      <span id="metricText" style="font-size:12px; color:#90cdf4;">推定パラメータ: -</span>
+      <button type="button" id="btnSave" class="accent">PNG画像を保存</button>
     </div>
-    <div class="card-sub" id="metricText">推定パラメータ: -</div>
-    <canvas id="flatCanvas" width="640" height="480"></canvas>
+
+    <div class="canvas-wrap">
+      <canvas id="flatCanvas" width="640" height="480"></canvas>
+    </div>
   </div>
 </div>
 
@@ -240,8 +319,53 @@ const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
 
 let mode = 'none';
 let editTool = 'drag';
+let activeTab = 'edit';
 let animId = null;
 let latestMeshState = null;
+
+// --- 3タブ切り替え制御 ---
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const targetTab = btn.dataset.tab;
+    activeTab = targetTab;
+
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    document.getElementById(`tab-${targetTab}`).classList.add('active');
+
+    if (latestMeshState) {
+      if (targetTab === 'poly') render3DWireframeMesh(latestMeshState);
+      if (targetTab === 'result') renderDewarpedFlat(latestMeshState);
+    }
+  });
+});
+
+// --- 頂点座標が画面（キャンバス）外へ出ないように強制クランプする関数 ---
+const EDGE_MARGIN = 6; // キャンバス端からの最小余白(px)
+
+function clampToCanvas(pt, w, h) {
+  const maxX = Math.max(EDGE_MARGIN, w - 1 - EDGE_MARGIN);
+  const maxY = Math.max(EDGE_MARGIN, h - 1 - EDGE_MARGIN);
+  pt.x = Math.min(maxX, Math.max(EDGE_MARGIN, pt.x));
+  pt.y = Math.min(maxY, Math.max(EDGE_MARGIN, pt.y));
+  return pt;
+}
+
+function clampAllCagePoints() {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  if (!anchors) return;
+
+  for (const key of Object.keys(anchors)) {
+    clampToCanvas(anchors[key], w, h);
+  }
+  const allArrays = [topLeftPts, topRightPts, botLeftPts, botRightPts, leftEdgePts, gutterEdgePts, rightEdgePts];
+  for (const arr of allArrays) {
+    for (let i = 0; i < arr.length; i++) {
+      clampToCanvas(arr[i], w, h);
+    }
+  }
+}
 
 const STEP = 2;
 let exGw = Math.floor(640 / STEP);
@@ -265,12 +389,10 @@ modeMaskBtn.addEventListener('click', () => {
   modeDragBtn.classList.remove('active');
 });
 
-// 片ページあたりの出力分割数 & 縦分割数
 const HALF_COLS = 22;
 const VERT_ROWS = 18;
 
 let anchors = null;
-// 曲率適応リサンプリング＋一点吸着済みの最終エッジ頂点配列
 let topLeftPts = [];
 let topRightPts = [];
 let botLeftPts = [];
@@ -297,6 +419,7 @@ function initCage(w, h) {
     gb: { x: w * 0.44, y: h * 0.82, label: 'ノド下', color: '#ecc94b' },
     rb: { x: w * 0.85, y: h * 0.66, label: '右下', color: '#ff5555' }
   };
+  for (const k of Object.keys(anchors)) clampToCanvas(anchors[k], w, h);
   topLeftPts = lerpLine(anchors.lt, anchors.gt, HALF_COLS);
   topRightPts = lerpLine(anchors.gt, anchors.rt, HALF_COLS);
   botLeftPts = lerpLine(anchors.lb, anchors.gb, HALF_COLS);
@@ -304,6 +427,7 @@ function initCage(w, h) {
   leftEdgePts = lerpLine(anchors.lt, anchors.lb, VERT_ROWS);
   gutterEdgePts = lerpLine(anchors.gt, anchors.gb, VERT_ROWS);
   rightEdgePts = lerpLine(anchors.rt, anchors.rb, VERT_ROWS);
+  clampAllCagePoints();
 }
 initCage(640, 480);
 
@@ -346,7 +470,7 @@ pageTarget.addEventListener('change', () => {
 });
 
 // =========================================================================
-// 1. 高密度DP輪郭トレース（初期大域経路の取得）
+// 1. 高密度DP輪郭トレース（画面境界内制限付き）
 // =========================================================================
 function traceDenseEdgeDP(pStart, pEnd, denseSegs, lumData, w, h, inwardSign, maxOffset) {
   const smoothWeight = 2.2;
@@ -374,6 +498,11 @@ function traceDenseEdgeDP(pStart, pEnd, denseSegs, lumData, w, h, inwardSign, ma
   const back = Array.from({ length: denseSegs + 1 }, () => new Int16Array(numOffsets).fill(maxOffset));
   cost[0][maxOffset] = 0;
 
+  const minBoundX = EDGE_MARGIN;
+  const maxBoundX = w - 1 - EDGE_MARGIN;
+  const minBoundY = EDGE_MARGIN;
+  const maxBoundY = h - 1 - EDGE_MARGIN;
+
   for (let i = 1; i <= denseSegs; i++) {
     const t = i / denseSegs;
     const baseX = pStart.x + dx * t;
@@ -385,7 +514,8 @@ function traceDenseEdgeDP(pStart, pEnd, denseSegs, lumData, w, h, inwardSign, ma
       const px = baseX + nx * offset;
       const py = baseY + ny * offset;
 
-      if (px < 2 || px >= w - 3 || py < 2 || py >= h - 3 || isExcluded(px, py)) {
+      // 画面マージン外または除外マスク内は選択不可
+      if (px < minBoundX || px > maxBoundX || py < minBoundY || py > maxBoundY || isExcluded(px, py)) {
         cost[i][s] = 1e8;
         continue;
       }
@@ -425,27 +555,28 @@ function traceDenseEdgeDP(pStart, pEnd, denseSegs, lumData, w, h, inwardSign, ma
   for (let i = denseSegs; i >= 0; i--) {
     const t = i / denseSegs;
     const offset = currS - maxOffset;
-    result[i] = {
+    result[i] = clampToCanvas({
       x: pStart.x + dx * t + nx * offset,
       y: pStart.y + dy * t + ny * offset
-    };
+    }, w, h);
     currS = back[i][currS];
   }
 
-  // 曲率計算用の軽度平滑化（角の丸まりを抑えつつ階段状ノイズ除去）
   const tmp = result.map(p => ({ ...p }));
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 1; i < denseSegs; i++) {
       tmp[i].x = (result[i - 1].x + result[i].x * 2 + result[i + 1].x) * 0.25;
       tmp[i].y = (result[i - 1].y + result[i].y * 2 + result[i + 1].y) * 0.25;
     }
-    for (let i = 1; i < denseSegs; i++) result[i] = { ...tmp[i] };
+    for (let i = 1; i < denseSegs; i++) {
+      result[i] = clampToCanvas({ ...tmp[i] }, w, h);
+    }
   }
   return result;
 }
 
 // =========================================================================
-// 2. 曲率計算 & 曲率適応リサンプリング（曲がりが急な箇所ほど頂点密度を高く）
+// 2. 曲率計算 & 曲率適応リサンプリング
 // =========================================================================
 function computePointCurvatures(densePts) {
   const n = densePts.length;
@@ -457,7 +588,6 @@ function computePointCurvatures(densePts) {
     const v2y = densePts[i + 1].y - densePts[i].y;
     const l1 = Math.hypot(v1x, v1y) || 1;
     const l2 = Math.hypot(v2x, v2y) || 1;
-    // 単位接線ベクトルの変化量（離散曲率 κ）
     const dtx = (v2x / l2) - (v1x / l1);
     const dty = (v2y / l2) - (v1y / l1);
     const ds = (l1 + l2) * 0.5;
@@ -500,12 +630,11 @@ function resampleByDensity(densePts, densityWeights, outSegs) {
 }
 
 // =========================================================================
-// 3. 一点ごとのサブピクセル法線エッジ吸着（Point-by-Point Sub-pixel Snapping）
+// 3. 一点ごとのサブピクセル法線エッジ吸着（境界内クランプ保証付き）
 // =========================================================================
 function snapPointsIndividually(pts, lumData, w, h, snapRadius) {
   if (snapRadius <= 0 || pts.length < 3) return;
 
-  // バイリニア補間によるサブピクセル輝度サンプリング
   const sampleLumBilinear = (x, y) => {
     const cx = Math.min(w - 1.001, Math.max(0, x));
     const cy = Math.min(h - 1.001, Math.max(0, y));
@@ -525,18 +654,20 @@ function snapPointsIndividually(pts, lumData, w, h, snapRadius) {
     return excludeMask[gy * exGw + gx] === 1;
   };
 
-  // 元の曲率密度配置から過度に滑って頂点間隔が偏らないよう、元座標を保持
   const orig = pts.map(p => ({ x: p.x, y: p.y }));
   const stepSize = 0.25;
   const numSamples = Math.floor((snapRadius * 2) / stepSize) + 1;
   const scores = new Float32Array(numSamples);
 
-  // 両端(0 と length-1)の主要頂点は固定し、間の全頂点を1点ずつ法線方向に吸着
+  const minBoundX = EDGE_MARGIN;
+  const maxBoundX = w - 1 - EDGE_MARGIN;
+  const minBoundY = EDGE_MARGIN;
+  const maxBoundY = h - 1 - EDGE_MARGIN;
+
   for (let i = 1; i < pts.length - 1; i++) {
     const tx = orig[i + 1].x - orig[i - 1].x;
     const ty = orig[i + 1].y - orig[i - 1].y;
     const tLen = Math.hypot(tx, ty) || 1;
-    // 曲線の接線に直交する単位法線ベクトル（この方向にのみ移動させることで曲率密度を完全維持）
     const nx = -ty / tLen;
     const ny = tx / tLen;
 
@@ -548,12 +679,11 @@ function snapPointsIndividually(pts, lumData, w, h, snapRadius) {
       const px = orig[i].x + nx * offset;
       const py = orig[i].y + ny * offset;
 
-      if (px < 2 || px >= w - 3 || py < 2 || py >= h - 3 || isExcluded(px, py)) {
+      if (px < minBoundX || px > maxBoundX || py < minBoundY || py > maxBoundY || isExcluded(px, py)) {
         scores[s] = 0;
         continue;
       }
 
-      // 法線両側のマルチスケール勾配（1.5px と 3.5px）でエッジの芯を検出
       const g1 = Math.abs(
         sampleLumBilinear(px + nx * 1.5, py + ny * 1.5) -
         sampleLumBilinear(px - nx * 1.5, py - ny * 1.5)
@@ -562,7 +692,6 @@ function snapPointsIndividually(pts, lumData, w, h, snapRadius) {
         sampleLumBilinear(px + nx * 3.5, py + ny * 3.5) -
         sampleLumBilinear(px - nx * 3.5, py - ny * 3.5)
       );
-      // 元の位置に近いピークをわずかに優先（遠くの無関係な線への誤吸着防止）
       const distPenalty = 1.0 - (Math.abs(offset) / (snapRadius + 1)) * 0.25;
       const sc = (g1 * 0.65 + g2 * 0.35) * distPenalty;
       scores[s] = sc;
@@ -573,7 +702,6 @@ function snapPointsIndividually(pts, lumData, w, h, snapRadius) {
       }
     }
 
-    // 十分なエッジ勾配がある場合のみサブピクセル放物線補間で吸着
     if (bestIdx > 0 && bestIdx < numSamples - 1 && bestScore > 8.0) {
       const sL = scores[bestIdx - 1];
       const sC = scores[bestIdx];
@@ -584,14 +712,16 @@ function snapPointsIndividually(pts, lumData, w, h, snapRadius) {
 
       pts[i].x = orig[i].x + nx * finalOffset;
       pts[i].y = orig[i].y + ny * finalOffset;
+      clampToCanvas(pts[i], w, h);
     }
   }
 }
 
-// --- 全辺一括：高密度トレース → 曲率適応リサンプリング → 一点ごとサブピクセル吸着 ---
 function fitAllEdgesAdaptiveAndSnap() {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
+  clampAllCagePoints();
+
   const img = sourceCtx.getImageData(0, 0, w, h).data;
   const lum = new Float32Array(w * h);
   for (let i = 0, p = 0; i < img.length; i += 4, p++) {
@@ -603,13 +733,11 @@ function fitAllEdgesAdaptiveAndSnap() {
   const pointSnapRad = parseFloat(snapRange.value);
   const DENSE = 64;
 
-  // 1) 上辺・下辺の高密度トレース
   const dTopL = traceDenseEdgeDP(anchors.lt, anchors.gt, DENSE, lum, w, h, 1, maxSearch);
   const dBotL = traceDenseEdgeDP(anchors.lb, anchors.gb, DENSE, lum, w, h, -1, maxSearch);
   const dTopR = traceDenseEdgeDP(anchors.gt, anchors.rt, DENSE, lum, w, h, 1, maxSearch);
   const dBotR = traceDenseEdgeDP(anchors.gb, anchors.rb, DENSE, lum, w, h, -1, maxSearch);
 
-  // 2) 曲率密度重みの計算（上下ペアで統合し、カーブが急な列に頂点を集中配置）
   const kTopL = computePointCurvatures(dTopL);
   const kBotL = computePointCurvatures(dBotL);
   const wLeft = new Float32Array(DENSE + 1);
@@ -629,7 +757,6 @@ function fitAllEdgesAdaptiveAndSnap() {
   topRightPts = resampleByDensity(dTopR, wRight, HALF_COLS);
   botRightPts = resampleByDensity(dBotR, wRight, HALF_COLS);
 
-  // 3) 左右辺・ノド線も同様に湾曲トレース＋曲率適応リサンプリング
   const dSideL = traceDenseEdgeDP(anchors.lt, anchors.lb, DENSE, lum, w, h, 1, Math.round(maxSearch * 0.6));
   const dSideG = traceDenseEdgeDP(anchors.gt, anchors.gb, DENSE, lum, w, h, 1, Math.round(maxSearch * 0.4));
   const dSideR = traceDenseEdgeDP(anchors.rt, anchors.rb, DENSE, lum, w, h, -1, Math.round(maxSearch * 0.6));
@@ -644,24 +771,25 @@ function fitAllEdgesAdaptiveAndSnap() {
   gutterEdgePts = resampleByDensity(dSideG, buildVertWeights(dSideG), VERT_ROWS);
   rightEdgePts = resampleByDensity(dSideR, buildVertWeights(dSideR), VERT_ROWS);
 
-  // 4) 全辺の全頂点を1点ずつ法線方向のサブピクセルエッジへ個別吸着
   snapPointsIndividually(topLeftPts, lum, w, h, pointSnapRad);
   snapPointsIndividually(botLeftPts, lum, w, h, pointSnapRad);
   snapPointsIndividually(topRightPts, lum, w, h, pointSnapRad);
   snapPointsIndividually(botRightPts, lum, w, h, pointSnapRad);
   snapPointsIndividually(leftEdgePts, lum, w, h, pointSnapRad * 0.8);
   snapPointsIndividually(rightEdgePts, lum, w, h, pointSnapRad * 0.8);
+
+  clampAllCagePoints();
 }
 
 document.getElementById('btnTraceEdge').addEventListener('click', () => {
   if (mode === 'none') return;
   fitAllEdgesAdaptiveAndSnap();
-  statusText.textContent = '曲率適応密度配置＋一点ごとの法線エッジ吸着完了';
+  statusText.textContent = '自動吸着完了';
   processFrame();
 });
 
 // =========================================================================
-// キャンバス操作（① 頂点＆縁ノードの個別微調整 ＋ ルーペ / ② 外側除外）
+// キャンバス操作（境界クランプ付きドラッグ＆ルーペ）
 // =========================================================================
 let activeAnchorKey = null;
 let activeEdgeNode = null;
@@ -671,10 +799,11 @@ let prevPaintPt = null;
 
 function getCanvasPt(canvas, clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
-  return {
+  const pt = {
     x: (clientX - rect.left) * (canvas.width / Math.max(1, rect.width)),
     y: (clientY - rect.top) * (canvas.height / Math.max(1, rect.height))
   };
+  return clampToCanvas(pt, canvas.width, canvas.height);
 }
 
 function paintExcludeStroke(p0, p1) {
@@ -714,7 +843,7 @@ function handlePointerDown(pt) {
   }
 
   let bestKey = null;
-  let bestDist = 42;
+  let bestDist = 44;
   for (const key of Object.keys(anchors)) {
     const d = Math.hypot(anchors[key].x - pt.x, anchors[key].y - pt.y);
     if (d < bestDist) {
@@ -727,10 +856,9 @@ function handlePointerDown(pt) {
     return true;
   }
 
-  // 全縁上の個別頂点をつまんで移動（離した瞬間に一点法線吸着が効く）
   const edgeLists = [topLeftPts, topRightPts, botLeftPts, botRightPts, leftEdgePts, rightEdgePts];
   let bestNode = null;
-  let bestNodeDist = 26;
+  let bestNodeDist = 28;
   for (const arr of edgeLists) {
     for (let i = 1; i < arr.length - 1; i++) {
       const d = Math.hypot(arr[i].x - pt.x, arr[i].y - pt.y);
@@ -749,6 +877,9 @@ function handlePointerDown(pt) {
 }
 
 function handlePointerMove(pt) {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  clampToCanvas(pt, w, h);
   pointerCanvasPt = pt;
 
   if (isPaintingMask) {
@@ -764,6 +895,7 @@ function handlePointerMove(pt) {
   if (activeAnchorKey) {
     anchors[activeAnchorKey].x = pt.x;
     anchors[activeAnchorKey].y = pt.y;
+    clampToCanvas(anchors[activeAnchorKey], w, h);
     fitAllEdgesAdaptiveAndSnap();
     if (mode !== 'camera') processFrame();
     return;
@@ -775,9 +907,10 @@ function handlePointerMove(pt) {
     const dy = pt.y - arr[idx].y;
     for (let i = 1; i < arr.length - 1; i++) {
       const dist = Math.abs(i - idx);
-      const w = Math.exp(-(dist * dist) / 4.5);
-      arr[i].x += dx * w;
-      arr[i].y += dy * w;
+      const weight = Math.exp(-(dist * dist) / 4.5);
+      arr[i].x += dx * weight;
+      arr[i].y += dy * weight;
+      clampToCanvas(arr[i], w, h);
     }
     if (mode !== 'camera') processFrame();
   }
@@ -785,7 +918,6 @@ function handlePointerMove(pt) {
 
 function handlePointerUp() {
   if (activeEdgeNode && mode !== 'none') {
-    // 手動で動かした縁の近傍を一点ずつサブピクセル再吸着
     const w = sourceCanvas.width, h = sourceCanvas.height;
     const img = sourceCtx.getImageData(0, 0, w, h).data;
     const lum = new Float32Array(w * h);
@@ -793,6 +925,7 @@ function handlePointerUp() {
       lum[p] = img[i] * 0.299 + img[i + 1] * 0.587 + img[i + 2] * 0.114;
     }
     snapPointsIndividually(activeEdgeNode.arr, lum, w, h, Math.min(8, parseFloat(snapRange.value)));
+    clampAllCagePoints();
   }
   activeAnchorKey = null;
   activeEdgeNode = null;
@@ -880,7 +1013,7 @@ document.getElementById('fileInput').addEventListener('change', async (e) => {
     fitAllEdgesAdaptiveAndSnap();
     e.target.value = '';
     mode = 'image';
-    statusText.textContent = '6頂点を角とノドへ合わせると曲率密度で自動吸着';
+    statusText.textContent = '頂点（赤・黄）を角とノドへドラッグ';
     processFrame();
   } catch (err) {
     statusText.textContent = '読込エラー: ' + err.message;
@@ -947,7 +1080,7 @@ document.getElementById('btnTestImg').addEventListener('click', () => {
   renderRealisticSpread(anchors.gt, anchors.rt, anchors.gb, anchors.rb, true);
 
   fitAllEdgesAdaptiveAndSnap();
-  statusText.textContent = '曲率密度計算＋一点ごと吸着完了（ドット密度に注目）';
+  statusText.textContent = 'サンプル生成・自動吸着完了';
   processFrame();
 });
 
@@ -984,11 +1117,13 @@ function startLoop() {
 }
 
 // =========================================================================
-// Coonsパッチ型2Dグリッド生成（上下カーブ＋左右・ノド湾曲辺の双線形ブレンド）
+// Coonsパッチ型2Dグリッド生成
 // =========================================================================
 function buildCurvedMeshGrid(topArr, botArr, leftVertArr, rightVertArr) {
   const M = topArr.length - 1;
   const N = leftVertArr.length - 1;
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
   const grid = Array.from({ length: N + 1 }, () => new Array(M + 1));
 
   const p00 = topArr[0], p10 = topArr[M];
@@ -1004,23 +1139,22 @@ function buildCurvedMeshGrid(topArr, botArr, leftVertArr, rightVertArr) {
       const tPt = topArr[i];
       const bPt = botArr[i];
 
-      // Coonsパッチ補間: 上下エッジ + 左右エッジ - 四隅双線形
       const cx = (1 - v) * tPt.x + v * bPt.x + (1 - u) * lPt.x + u * rPt.x
                - ((1 - u) * (1 - v) * p00.x + u * (1 - v) * p10.x + (1 - u) * v * p01.x + u * v * p11.x);
       const cy = (1 - v) * tPt.y + v * bPt.y + (1 - u) * lPt.y + u * rPt.y
                - ((1 - u) * (1 - v) * p00.y + u * (1 - v) * p10.y + (1 - u) * v * p01.y + u * v * p11.y);
 
-      grid[j][i] = { x: cx, y: cy };
+      grid[j][i] = clampToCanvas({ x: cx, y: cy }, w, h);
     }
   }
   return grid;
 }
 
 function processFrame() {
+  clampAllCagePoints();
   const target = pageTarget.value;
   const depthScale = parseFloat(depthRange.value);
 
-  // 左右それぞれのCoonsパッチグリッドを構築して結合
   let fullGrid = null;
   let splitColIdx = -1;
 
@@ -1039,7 +1173,6 @@ function processFrame() {
   const N = fullGrid.length - 1;
   const M = fullGrid[0].length - 1;
 
-  // 各列のメトリクス（高さ・弦からの膨らみ・3D奥行きZ・弧長）を計算
   const colsData = [];
   const computeHalfMetrics = (startCol, endCol) => {
     const p0t = fullGrid[0][startCol], p2t = fullGrid[0][endCol];
@@ -1092,7 +1225,7 @@ function processFrame() {
   }
   const totalArcWidth = Math.max(1, cumulativeArc);
 
-  // --- 1. 元画像＋曲率適応メッシュ＋一点吸着頂点の描画 ---
+  // --- 1. 編集キャンバス描画 ---
   rawCtx.drawImage(sourceCanvas, 0, 0);
 
   let hasEx = false;
@@ -1106,8 +1239,7 @@ function processFrame() {
     }
   }
 
-  // Coonsパッチの内部メッシュ線（曲率密度の粗密がそのまま見える）
-  rawCtx.strokeStyle = 'rgba(0, 255, 180, 0.28)';
+  rawCtx.strokeStyle = 'rgba(0, 255, 180, 0.32)';
   rawCtx.lineWidth = 1;
   for (let i = 0; i <= M; i++) {
     rawCtx.beginPath();
@@ -1126,10 +1258,9 @@ function processFrame() {
     rawCtx.stroke();
   }
 
-  // 縁ポリラインと曲率密度に応じた全吸着頂点ドットを描画
   const drawEdgeWithDots = (pts, strokeColor, dotColor) => {
     rawCtx.strokeStyle = strokeColor;
-    rawCtx.lineWidth = 2.2;
+    rawCtx.lineWidth = 2.4;
     rawCtx.beginPath();
     pts.forEach((p, idx) => idx === 0 ? rawCtx.moveTo(p.x, p.y) : rawCtx.lineTo(p.x, p.y));
     rawCtx.stroke();
@@ -1137,7 +1268,7 @@ function processFrame() {
     rawCtx.fillStyle = dotColor;
     for (let i = 1; i < pts.length - 1; i++) {
       rawCtx.beginPath();
-      rawCtx.arc(pts[i].x, pts[i].y, 2.8, 0, Math.PI * 2);
+      rawCtx.arc(pts[i].x, pts[i].y, 3.0, 0, Math.PI * 2);
       rawCtx.fill();
     }
   };
@@ -1149,31 +1280,34 @@ function processFrame() {
   drawEdgeWithDots(rightEdgePts, '#ff6b6b', '#feb2b2');
   drawEdgeWithDots(gutterEdgePts, '#ecc94b', '#fef08a');
 
-  // 6つの主要頂点アンカー
   for (const key of Object.keys(anchors)) {
     const pt = anchors[key];
     rawCtx.fillStyle = pt.color;
     rawCtx.beginPath();
-    rawCtx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
+    rawCtx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
     rawCtx.fill();
     rawCtx.strokeStyle = '#111';
     rawCtx.lineWidth = 2;
     rawCtx.stroke();
 
+    // ラベルが画面外にはみ出さないよう左右位置を調整
+    const labelOffsetX = pt.x > sourceCanvas.width - 55 ? -44 : 13;
+    const labelOffsetY = pt.y < 20 ? 15 : 4;
     rawCtx.font = 'bold 11px sans-serif';
     rawCtx.fillStyle = '#fff';
     rawCtx.strokeStyle = '#000';
     rawCtx.lineWidth = 3;
-    rawCtx.strokeText(pt.label, pt.x + 12, pt.y + 4);
-    rawCtx.fillText(pt.label, pt.x + 12, pt.y + 4);
+    rawCtx.strokeText(pt.label, pt.x + labelOffsetX, pt.y + labelOffsetY);
+    rawCtx.fillText(pt.label, pt.x + labelOffsetX, pt.y + labelOffsetY);
   }
 
-  // ドラッグ時の拡大ルーペ
+  // ドラッグ時の拡大ルーペ（指の位置と反対側の隅に表示して重なりを回避）
   if (pointerCanvasPt && (activeAnchorKey || activeEdgeNode)) {
-    const loupeSize = 110;
-    const zoom = 2.5;
+    const loupeSize = 116;
+    const zoom = 2.6;
     const srcSpan = loupeSize / zoom;
-    const lx = 12, ly = 12;
+    const lx = pointerCanvasPt.x < sourceCanvas.width * 0.45 ? sourceCanvas.width - loupeSize - 12 : 12;
+    const ly = 12;
 
     rawCtx.save();
     rawCtx.beginPath();
@@ -1204,15 +1338,16 @@ function processFrame() {
   }
 
   const rawChordSpan = Math.max(1, Math.hypot(colsData[M].mid.x - colsData[0].mid.x, colsData[M].mid.y - colsData[0].mid.y));
-  metricText.textContent = `曲率適応グリッド: ${M}x${N} ｜ 3D弧長展開倍率: ${(totalArcWidth / rawChordSpan).toFixed(2)}x`;
+  metricText.textContent = `分割: ${M}x${N} ｜ 弧長展開倍率: ${(totalArcWidth / rawChordSpan).toFixed(2)}x`;
 
   latestMeshState = { srcCanvas: sourceCanvas, fullGrid, colsData, M, N, totalArcWidth };
-  render3DWireframeMesh(latestMeshState);
-  renderDewarpedFlat(latestMeshState);
+
+  if (activeTab === 'poly') render3DWireframeMesh(latestMeshState);
+  if (activeTab === 'result') renderDewarpedFlat(latestMeshState);
 }
 
 // =========================================================================
-// 2. WebGL: UVあり3Dカーテンメッシュ ＋ ワイヤーフレーム
+// 2. WebGL: ポリゴンカメラ（UVあり3Dカーテンメッシュ）
 // =========================================================================
 const gl3d = mesh3dCanvas.getContext('webgl');
 function compileProgram(gl, vs, fs) {
@@ -1388,7 +1523,7 @@ mesh3dCanvas.addEventListener('touchmove', e => {
 }, { passive: false });
 
 // =========================================================================
-// 3. WebGL: 平面化補正後レンダリング
+// 3. WebGL: 完成（平面化補正後レンダリング）
 // =========================================================================
 const glFlat = flatCanvas.getContext('webgl', { preserveDrawingBuffer: true });
 const progFlat = compileProgram(glFlat, `
