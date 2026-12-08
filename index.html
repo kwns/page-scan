@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Book Dewarp Mobile Scanner (Edge-Hugging Mesh)</title>
+<title>Book Dewarp Mobile Scanner (Curvature-Adaptive Mesh)</title>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -139,23 +139,26 @@
     </label>
     <input type="file" id="fileInput" accept="image/*" style="display:none;">
 
-    <!-- 操作モード切替 -->
     <div class="mode-switch">
-      <button type="button" id="modeDragBtn" class="mode-btn active">① 頂点・縁の調整モード</button>
-      <button type="button" id="modeMaskBtn" class="mode-btn">② 外側除外ペイントモード</button>
+      <button type="button" id="modeDragBtn" class="mode-btn active">① 頂点・縁の調整</button>
+      <button type="button" id="modeMaskBtn" class="mode-btn">② 外側除外ペイント</button>
     </div>
 
-    <button type="button" id="btnTraceEdge" class="snap">縁に自動吸着トレース</button>
+    <button type="button" id="btnTraceEdge" class="snap">全辺曲率リサンプル＆一点吸着</button>
     <button type="button" id="btnCapture" class="accent">静止画確定 / 再計算</button>
 
     <div class="sliders">
       <div class="slider-row">
-        <span>吸着探索幅: <b id="searchVal">36</b>px</span>
-        <input type="range" id="searchRange" min="12" max="80" value="36">
+        <span>曲率密度集中度: <b id="curvVal">14</b></span>
+        <input type="range" id="curvRange" min="0" max="40" value="14">
       </div>
       <div class="slider-row">
-        <span>カーブ滑らかさ: <b id="smoothVal">18</b></span>
-        <input type="range" id="smoothRange" min="4" max="50" value="18">
+        <span>一点吸着探索幅: <b id="snapVal">10</b>px</span>
+        <input type="range" id="snapRange" min="2" max="24" value="10">
+      </div>
+      <div class="slider-row">
+        <span>大域探索幅: <b id="searchVal">34</b>px</span>
+        <input type="range" id="searchRange" min="10" max="75" value="34">
       </div>
       <div class="slider-row">
         <span>3D湾曲深度: <b id="depthVal">165</b></span>
@@ -172,10 +175,10 @@
     </div>
   </div>
 
-  <!-- 1. 元画像（6頂点＋自動トレース縁ポリライン） -->
+  <!-- 1. 元画像（曲率適応密度＋一点法線吸着メッシュ） -->
   <div class="card">
     <div class="card-header">
-      <span>1. 元画像 ＆ 縁トレースメッシュ</span>
+      <span>1. 元画像 ＆ 曲率適応メッシュ</span>
       <div style="display:flex; gap:4px;">
         <button type="button" id="btnClearMask" class="mini-btn danger">除外消去</button>
         <button type="button" id="btnResetCage" class="mini-btn">枠リセット</button>
@@ -215,10 +218,12 @@ const rawCtx = rawCanvas.getContext('2d', { willReadFrequently: true });
 const mesh3dCanvas = document.getElementById('mesh3dCanvas');
 const flatCanvas = document.getElementById('flatCanvas');
 
+const curvRange = document.getElementById('curvRange');
+const curvVal = document.getElementById('curvVal');
+const snapRange = document.getElementById('snapRange');
+const snapVal = document.getElementById('snapVal');
 const searchRange = document.getElementById('searchRange');
 const searchVal = document.getElementById('searchVal');
-const smoothRange = document.getElementById('smoothRange');
-const smoothVal = document.getElementById('smoothVal');
 const depthRange = document.getElementById('depthRange');
 const depthVal = document.getElementById('depthVal');
 const pageTarget = document.getElementById('pageTarget');
@@ -234,11 +239,10 @@ sourceCanvas.height = 480;
 const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
 
 let mode = 'none';
-let editTool = 'drag'; // 'drag' | 'mask'
+let editTool = 'drag';
 let animId = null;
 let latestMeshState = null;
 
-// 外側強制除外マスク（解析解像度 STEP=2）
 const STEP = 2;
 let exGw = Math.floor(640 / STEP);
 let exGh = Math.floor(480 / STEP);
@@ -261,25 +265,19 @@ modeMaskBtn.addEventListener('click', () => {
   modeDragBtn.classList.remove('active');
 });
 
-// --- 6つの主要頂点アンカー ＋ 多点縁ポリライン（片側16分割 = 17点） ---
-const HALF_SEG = 16;
+// 片ページあたりの出力分割数 & 縦分割数
+const HALF_COLS = 22;
+const VERT_ROWS = 18;
+
 let anchors = null;
+// 曲率適応リサンプリング＋一点吸着済みの最終エッジ頂点配列
 let topLeftPts = [];
 let topRightPts = [];
 let botLeftPts = [];
 let botRightPts = [];
-
-function initCage(w, h) {
-  anchors = {
-    lt: { x: w * 0.14, y: h * 0.25, label: '左上', color: '#ff5555' },
-    gt: { x: w * 0.48, y: h * 0.22, label: 'ノド上', color: '#ecc94b' },
-    rt: { x: w * 0.72, y: h * 0.12, label: '右上', color: '#ff5555' },
-    lb: { x: w * 0.10, y: h * 0.88, label: '左下', color: '#ff5555' },
-    gb: { x: w * 0.44, y: h * 0.82, label: 'ノド下', color: '#ecc94b' },
-    rb: { x: w * 0.85, y: h * 0.66, label: '右下', color: '#ff5555' }
-  };
-  rebuildLinearEdges();
-}
+let leftEdgePts = [];
+let gutterEdgePts = [];
+let rightEdgePts = [];
 
 function lerpLine(p0, p1, segs) {
   const pts = [];
@@ -290,11 +288,22 @@ function lerpLine(p0, p1, segs) {
   return pts;
 }
 
-function rebuildLinearEdges() {
-  topLeftPts = lerpLine(anchors.lt, anchors.gt, HALF_SEG);
-  topRightPts = lerpLine(anchors.gt, anchors.rt, HALF_SEG);
-  botLeftPts = lerpLine(anchors.lb, anchors.gb, HALF_SEG);
-  botRightPts = lerpLine(anchors.gb, anchors.rb, HALF_SEG);
+function initCage(w, h) {
+  anchors = {
+    lt: { x: w * 0.14, y: h * 0.25, label: '左上', color: '#ff5555' },
+    gt: { x: w * 0.48, y: h * 0.22, label: 'ノド上', color: '#ecc94b' },
+    rt: { x: w * 0.72, y: h * 0.12, label: '右上', color: '#ff5555' },
+    lb: { x: w * 0.10, y: h * 0.88, label: '左下', color: '#ff5555' },
+    gb: { x: w * 0.44, y: h * 0.82, label: 'ノド下', color: '#ecc94b' },
+    rb: { x: w * 0.85, y: h * 0.66, label: '右下', color: '#ff5555' }
+  };
+  topLeftPts = lerpLine(anchors.lt, anchors.gt, HALF_COLS);
+  topRightPts = lerpLine(anchors.gt, anchors.rt, HALF_COLS);
+  botLeftPts = lerpLine(anchors.lb, anchors.gb, HALF_COLS);
+  botRightPts = lerpLine(anchors.gb, anchors.rb, HALF_COLS);
+  leftEdgePts = lerpLine(anchors.lt, anchors.lb, VERT_ROWS);
+  gutterEdgePts = lerpLine(anchors.gt, anchors.gb, VERT_ROWS);
+  rightEdgePts = lerpLine(anchors.rt, anchors.rb, VERT_ROWS);
 }
 initCage(640, 480);
 
@@ -307,7 +316,7 @@ document.getElementById('btnResetView').addEventListener('click', () => {
 document.getElementById('btnClearMask').addEventListener('click', () => {
   excludeMask.fill(0);
   if (mode !== 'none') {
-    traceAllEdges();
+    fitAllEdgesAdaptiveAndSnap();
     processFrame();
   }
 });
@@ -317,8 +326,17 @@ document.getElementById('btnResetCage').addEventListener('click', () => {
   if (mode !== 'none') processFrame();
 });
 
-searchRange.addEventListener('input', () => { searchVal.textContent = searchRange.value; });
-smoothRange.addEventListener('input', () => { smoothVal.textContent = smoothRange.value; });
+curvRange.addEventListener('input', () => {
+  curvVal.textContent = curvRange.value;
+  if (mode !== 'none') { fitAllEdgesAdaptiveAndSnap(); processFrame(); }
+});
+snapRange.addEventListener('input', () => {
+  snapVal.textContent = snapRange.value;
+  if (mode !== 'none') { fitAllEdgesAdaptiveAndSnap(); processFrame(); }
+});
+searchRange.addEventListener('input', () => {
+  searchVal.textContent = searchRange.value;
+});
 depthRange.addEventListener('input', () => {
   depthVal.textContent = depthRange.value;
   if (mode !== 'none') processFrame();
@@ -328,18 +346,15 @@ pageTarget.addEventListener('change', () => {
 });
 
 // =========================================================================
-// 核心アルゴリズム: 動的計画法（Active Contour / DP）による縁トレース
+// 1. 高密度DP輪郭トレース（初期大域経路の取得）
 // =========================================================================
-function traceEdgeDP(pStart, pEnd, segs, lumData, w, h, isTopEdge) {
-  const maxOffset = parseInt(searchRange.value, 10);
-  const smoothWeight = parseFloat(smoothRange.value) * 0.12;
+function traceDenseEdgeDP(pStart, pEnd, denseSegs, lumData, w, h, inwardSign, maxOffset) {
+  const smoothWeight = 2.2;
   const numOffsets = maxOffset * 2 + 1;
 
-  // 始点〜終点の弦ベクトルと法線ベクトル
   const dx = pEnd.x - pStart.x;
   const dy = pEnd.y - pStart.y;
   const len = Math.hypot(dx, dy) || 1;
-  // 法線（上辺の場合は上向きが負、下辺の場合は下向きが正になる基準軸）
   const nx = -dy / len;
   const ny = dx / len;
 
@@ -355,34 +370,26 @@ function traceEdgeDP(pStart, pEnd, segs, lumData, w, h, isTopEdge) {
     return excludeMask[gy * exGw + gx] === 1;
   };
 
-  // 各ステップ i (0..segs), オフセット状態 s (0..numOffsets-1) のコストテーブル
-  const cost = Array.from({ length: segs + 1 }, () => new Float32Array(numOffsets).fill(1e9));
-  const back = Array.from({ length: segs + 1 }, () => new Int16Array(numOffsets).fill(maxOffset));
-
-  // 始点 (i=0) はオフセット0に固定
+  const cost = Array.from({ length: denseSegs + 1 }, () => new Float32Array(numOffsets).fill(1e9));
+  const back = Array.from({ length: denseSegs + 1 }, () => new Int16Array(numOffsets).fill(maxOffset));
   cost[0][maxOffset] = 0;
 
-  for (let i = 1; i <= segs; i++) {
-    const t = i / segs;
+  for (let i = 1; i <= denseSegs; i++) {
+    const t = i / denseSegs;
     const baseX = pStart.x + dx * t;
     const baseY = pStart.y + dy * t;
 
     for (let s = 0; s < numOffsets; s++) {
-      // 終点 (i=segs) はオフセット0に固定
-      if (i === segs && s !== maxOffset) continue;
-
+      if (i === denseSegs && s !== maxOffset) continue;
       const offset = s - maxOffset;
       const px = baseX + nx * offset;
       const py = baseY + ny * offset;
 
-      // 画像外またはユーザー除外マスク内は超高コスト
       if (px < 2 || px >= w - 3 || py < 2 || py >= h - 3 || isExcluded(px, py)) {
         cost[i][s] = 1e8;
         continue;
       }
 
-      // ページ内側側と外側側の輝度差（エッジ強度）を評価
-      const inwardSign = isTopEdge ? 1 : -1;
       const lIn1 = getLum(px + nx * inwardSign * 2, py + ny * inwardSign * 2);
       const lIn2 = getLum(px + nx * inwardSign * 5, py + ny * inwardSign * 5);
       const lOut1 = getLum(px - nx * inwardSign * 2, py - ny * inwardSign * 2);
@@ -391,20 +398,15 @@ function traceEdgeDP(pStart, pEnd, segs, lumData, w, h, isTopEdge) {
       const lumIn = (lIn1 + lIn2) * 0.5;
       const lumOut = (lOut1 + lOut2) * 0.5;
       const edgeContrast = Math.abs(lumIn - lumOut);
-
-      // 紙側（内側）が一定の明るさを持つエッジを優遇（ただし黒枠ページも許容）
-      const paperBonus = lumIn > 95 ? 12.0 : 0.0;
-      // 弦から離れすぎない弱い復元力（モニター等の遠方エッジへの飛びつき防止）
-      const centerPrior = Math.abs(offset) * 0.18;
+      const paperBonus = lumIn > 95 ? 10.0 : 0.0;
+      const centerPrior = Math.abs(offset) * 0.16;
 
       const unaryCost = -(edgeContrast + paperBonus) + centerPrior;
 
-      // 直前ステップからの遷移コスト（滑らかさ）
       let bestPrevCost = 1e9;
       let bestPrevS = maxOffset;
-      // 探索ウィンドウを±10pxに制限して高速化＆急激な段差を防止
-      const sMin = Math.max(0, s - 10);
-      const sMax = Math.min(numOffsets - 1, s + 10);
+      const sMin = Math.max(0, s - 6);
+      const sMax = Math.min(numOffsets - 1, s + 6);
       for (let ps = sMin; ps <= sMax; ps++) {
         const diff = s - ps;
         const transCost = cost[i - 1][ps] + smoothWeight * (diff * diff);
@@ -413,17 +415,15 @@ function traceEdgeDP(pStart, pEnd, segs, lumData, w, h, isTopEdge) {
           bestPrevS = ps;
         }
       }
-
       cost[i][s] = bestPrevCost + unaryCost;
       back[i][s] = bestPrevS;
     }
   }
 
-  // バックトラックで最適経路を復元
-  const result = new Array(segs + 1);
+  const result = new Array(denseSegs + 1);
   let currS = maxOffset;
-  for (let i = segs; i >= 0; i--) {
-    const t = i / segs;
+  for (let i = denseSegs; i >= 0; i--) {
+    const t = i / denseSegs;
     const offset = currS - maxOffset;
     result[i] = {
       x: pStart.x + dx * t + nx * offset,
@@ -432,22 +432,164 @@ function traceEdgeDP(pStart, pEnd, segs, lumData, w, h, isTopEdge) {
     currS = back[i][currS];
   }
 
-  // 仕上げに3点移動平均でサブピクセル平滑化（両端は固定）
-  const smoothed = result.map(p => ({ ...p }));
+  // 曲率計算用の軽度平滑化（角の丸まりを抑えつつ階段状ノイズ除去）
+  const tmp = result.map(p => ({ ...p }));
   for (let pass = 0; pass < 2; pass++) {
-    for (let i = 1; i < segs; i++) {
-      smoothed[i].x = (result[i - 1].x + result[i].x * 2 + result[i + 1].x) * 0.25;
-      smoothed[i].y = (result[i - 1].y + result[i].y * 2 + result[i + 1].y) * 0.25;
+    for (let i = 1; i < denseSegs; i++) {
+      tmp[i].x = (result[i - 1].x + result[i].x * 2 + result[i + 1].x) * 0.25;
+      tmp[i].y = (result[i - 1].y + result[i].y * 2 + result[i + 1].y) * 0.25;
     }
-    for (let i = 1; i < segs; i++) {
-      result[i] = { ...smoothed[i] };
-    }
+    for (let i = 1; i < denseSegs; i++) result[i] = { ...tmp[i] };
   }
-
   return result;
 }
 
-function traceAllEdges() {
+// =========================================================================
+// 2. 曲率計算 & 曲率適応リサンプリング（曲がりが急な箇所ほど頂点密度を高く）
+// =========================================================================
+function computePointCurvatures(densePts) {
+  const n = densePts.length;
+  const curv = new Float32Array(n);
+  for (let i = 1; i < n - 1; i++) {
+    const v1x = densePts[i].x - densePts[i - 1].x;
+    const v1y = densePts[i].y - densePts[i - 1].y;
+    const v2x = densePts[i + 1].x - densePts[i].x;
+    const v2y = densePts[i + 1].y - densePts[i].y;
+    const l1 = Math.hypot(v1x, v1y) || 1;
+    const l2 = Math.hypot(v2x, v2y) || 1;
+    // 単位接線ベクトルの変化量（離散曲率 κ）
+    const dtx = (v2x / l2) - (v1x / l1);
+    const dty = (v2y / l2) - (v1y / l1);
+    const ds = (l1 + l2) * 0.5;
+    curv[i] = Math.hypot(dtx, dty) / Math.max(0.5, ds);
+  }
+  curv[0] = curv[1];
+  curv[n - 1] = curv[n - 2];
+  return curv;
+}
+
+function resampleByDensity(densePts, densityWeights, outSegs) {
+  const n = densePts.length;
+  const cumW = new Float32Array(n);
+  cumW[0] = 0;
+  for (let i = 1; i < n; i++) {
+    const segLen = Math.hypot(densePts[i].x - densePts[i - 1].x, densePts[i].y - densePts[i - 1].y);
+    const wAvg = (densityWeights[i - 1] + densityWeights[i]) * 0.5;
+    cumW[i] = cumW[i - 1] + segLen * wAvg;
+  }
+  const totalW = cumW[n - 1] || 1;
+
+  const out = new Array(outSegs + 1);
+  out[0] = { x: densePts[0].x, y: densePts[0].y };
+  out[outSegs] = { x: densePts[n - 1].x, y: densePts[n - 1].y };
+
+  let cursor = 0;
+  for (let k = 1; k < outSegs; k++) {
+    const targetW = (k / outSegs) * totalW;
+    while (cursor < n - 2 && cumW[cursor + 1] < targetW) {
+      cursor++;
+    }
+    const span = cumW[cursor + 1] - cumW[cursor];
+    const alpha = span > 1e-6 ? (targetW - cumW[cursor]) / span : 0;
+    out[k] = {
+      x: densePts[cursor].x + (densePts[cursor + 1].x - densePts[cursor].x) * alpha,
+      y: densePts[cursor].y + (densePts[cursor + 1].y - densePts[cursor].y) * alpha
+    };
+  }
+  return out;
+}
+
+// =========================================================================
+// 3. 一点ごとのサブピクセル法線エッジ吸着（Point-by-Point Sub-pixel Snapping）
+// =========================================================================
+function snapPointsIndividually(pts, lumData, w, h, snapRadius) {
+  if (snapRadius <= 0 || pts.length < 3) return;
+
+  // バイリニア補間によるサブピクセル輝度サンプリング
+  const sampleLumBilinear = (x, y) => {
+    const cx = Math.min(w - 1.001, Math.max(0, x));
+    const cy = Math.min(h - 1.001, Math.max(0, y));
+    const x0 = Math.floor(cx), y0 = Math.floor(cy);
+    const fx = cx - x0, fy = cy - y0;
+    const i00 = y0 * w + x0;
+    const l00 = lumData[i00];
+    const l10 = lumData[i00 + 1];
+    const l01 = lumData[i00 + w];
+    const l11 = lumData[i00 + w + 1];
+    return (l00 * (1 - fx) + l10 * fx) * (1 - fy) + (l01 * (1 - fx) + l11 * fx) * fy;
+  };
+
+  const isExcluded = (x, y) => {
+    const gx = Math.min(exGw - 1, Math.max(0, Math.floor(x / STEP)));
+    const gy = Math.min(exGh - 1, Math.max(0, Math.floor(y / STEP)));
+    return excludeMask[gy * exGw + gx] === 1;
+  };
+
+  // 元の曲率密度配置から過度に滑って頂点間隔が偏らないよう、元座標を保持
+  const orig = pts.map(p => ({ x: p.x, y: p.y }));
+  const stepSize = 0.25;
+  const numSamples = Math.floor((snapRadius * 2) / stepSize) + 1;
+  const scores = new Float32Array(numSamples);
+
+  // 両端(0 と length-1)の主要頂点は固定し、間の全頂点を1点ずつ法線方向に吸着
+  for (let i = 1; i < pts.length - 1; i++) {
+    const tx = orig[i + 1].x - orig[i - 1].x;
+    const ty = orig[i + 1].y - orig[i - 1].y;
+    const tLen = Math.hypot(tx, ty) || 1;
+    // 曲線の接線に直交する単位法線ベクトル（この方向にのみ移動させることで曲率密度を完全維持）
+    const nx = -ty / tLen;
+    const ny = tx / tLen;
+
+    let bestIdx = -1;
+    let bestScore = 0;
+
+    for (let s = 0; s < numSamples; s++) {
+      const offset = -snapRadius + s * stepSize;
+      const px = orig[i].x + nx * offset;
+      const py = orig[i].y + ny * offset;
+
+      if (px < 2 || px >= w - 3 || py < 2 || py >= h - 3 || isExcluded(px, py)) {
+        scores[s] = 0;
+        continue;
+      }
+
+      // 法線両側のマルチスケール勾配（1.5px と 3.5px）でエッジの芯を検出
+      const g1 = Math.abs(
+        sampleLumBilinear(px + nx * 1.5, py + ny * 1.5) -
+        sampleLumBilinear(px - nx * 1.5, py - ny * 1.5)
+      );
+      const g2 = Math.abs(
+        sampleLumBilinear(px + nx * 3.5, py + ny * 3.5) -
+        sampleLumBilinear(px - nx * 3.5, py - ny * 3.5)
+      );
+      // 元の位置に近いピークをわずかに優先（遠くの無関係な線への誤吸着防止）
+      const distPenalty = 1.0 - (Math.abs(offset) / (snapRadius + 1)) * 0.25;
+      const sc = (g1 * 0.65 + g2 * 0.35) * distPenalty;
+      scores[s] = sc;
+
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestIdx = s;
+      }
+    }
+
+    // 十分なエッジ勾配がある場合のみサブピクセル放物線補間で吸着
+    if (bestIdx > 0 && bestIdx < numSamples - 1 && bestScore > 8.0) {
+      const sL = scores[bestIdx - 1];
+      const sC = scores[bestIdx];
+      const sR = scores[bestIdx + 1];
+      const denom = 2 * (sL - 2 * sC + sR);
+      const subDelta = Math.abs(denom) > 1e-5 ? Math.max(-0.5, Math.min(0.5, (sL - sR) / denom)) : 0;
+      const finalOffset = -snapRadius + (bestIdx + subDelta) * stepSize;
+
+      pts[i].x = orig[i].x + nx * finalOffset;
+      pts[i].y = orig[i].y + ny * finalOffset;
+    }
+  }
+}
+
+// --- 全辺一括：高密度トレース → 曲率適応リサンプリング → 一点ごとサブピクセル吸着 ---
+function fitAllEdgesAdaptiveAndSnap() {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
   const img = sourceCtx.getImageData(0, 0, w, h).data;
@@ -456,24 +598,73 @@ function traceAllEdges() {
     lum[p] = img[i] * 0.299 + img[i + 1] * 0.587 + img[i + 2] * 0.114;
   }
 
-  topLeftPts = traceEdgeDP(anchors.lt, anchors.gt, HALF_SEG, lum, w, h, true);
-  topRightPts = traceEdgeDP(anchors.gt, anchors.rt, HALF_SEG, lum, w, h, true);
-  botLeftPts = traceEdgeDP(anchors.lb, anchors.gb, HALF_SEG, lum, w, h, false);
-  botRightPts = traceEdgeDP(anchors.gb, anchors.rb, HALF_SEG, lum, w, h, false);
+  const maxSearch = parseInt(searchRange.value, 10);
+  const curvGain = parseFloat(curvRange.value) * 3.5;
+  const pointSnapRad = parseFloat(snapRange.value);
+  const DENSE = 64;
+
+  // 1) 上辺・下辺の高密度トレース
+  const dTopL = traceDenseEdgeDP(anchors.lt, anchors.gt, DENSE, lum, w, h, 1, maxSearch);
+  const dBotL = traceDenseEdgeDP(anchors.lb, anchors.gb, DENSE, lum, w, h, -1, maxSearch);
+  const dTopR = traceDenseEdgeDP(anchors.gt, anchors.rt, DENSE, lum, w, h, 1, maxSearch);
+  const dBotR = traceDenseEdgeDP(anchors.gb, anchors.rb, DENSE, lum, w, h, -1, maxSearch);
+
+  // 2) 曲率密度重みの計算（上下ペアで統合し、カーブが急な列に頂点を集中配置）
+  const kTopL = computePointCurvatures(dTopL);
+  const kBotL = computePointCurvatures(dBotL);
+  const wLeft = new Float32Array(DENSE + 1);
+  for (let i = 0; i <= DENSE; i++) {
+    wLeft[i] = 1.0 + curvGain * Math.max(kTopL[i], kBotL[i]);
+  }
+
+  const kTopR = computePointCurvatures(dTopR);
+  const kBotR = computePointCurvatures(dBotR);
+  const wRight = new Float32Array(DENSE + 1);
+  for (let i = 0; i <= DENSE; i++) {
+    wRight[i] = 1.0 + curvGain * Math.max(kTopR[i], kBotR[i]);
+  }
+
+  topLeftPts = resampleByDensity(dTopL, wLeft, HALF_COLS);
+  botLeftPts = resampleByDensity(dBotL, wLeft, HALF_COLS);
+  topRightPts = resampleByDensity(dTopR, wRight, HALF_COLS);
+  botRightPts = resampleByDensity(dBotR, wRight, HALF_COLS);
+
+  // 3) 左右辺・ノド線も同様に湾曲トレース＋曲率適応リサンプリング
+  const dSideL = traceDenseEdgeDP(anchors.lt, anchors.lb, DENSE, lum, w, h, 1, Math.round(maxSearch * 0.6));
+  const dSideG = traceDenseEdgeDP(anchors.gt, anchors.gb, DENSE, lum, w, h, 1, Math.round(maxSearch * 0.4));
+  const dSideR = traceDenseEdgeDP(anchors.rt, anchors.rb, DENSE, lum, w, h, -1, Math.round(maxSearch * 0.6));
+
+  const buildVertWeights = (dPts) => {
+    const kv = computePointCurvatures(dPts);
+    const wv = new Float32Array(DENSE + 1);
+    for (let i = 0; i <= DENSE; i++) wv[i] = 1.0 + curvGain * kv[i];
+    return wv;
+  };
+  leftEdgePts = resampleByDensity(dSideL, buildVertWeights(dSideL), VERT_ROWS);
+  gutterEdgePts = resampleByDensity(dSideG, buildVertWeights(dSideG), VERT_ROWS);
+  rightEdgePts = resampleByDensity(dSideR, buildVertWeights(dSideR), VERT_ROWS);
+
+  // 4) 全辺の全頂点を1点ずつ法線方向のサブピクセルエッジへ個別吸着
+  snapPointsIndividually(topLeftPts, lum, w, h, pointSnapRad);
+  snapPointsIndividually(botLeftPts, lum, w, h, pointSnapRad);
+  snapPointsIndividually(topRightPts, lum, w, h, pointSnapRad);
+  snapPointsIndividually(botRightPts, lum, w, h, pointSnapRad);
+  snapPointsIndividually(leftEdgePts, lum, w, h, pointSnapRad * 0.8);
+  snapPointsIndividually(rightEdgePts, lum, w, h, pointSnapRad * 0.8);
 }
 
 document.getElementById('btnTraceEdge').addEventListener('click', () => {
   if (mode === 'none') return;
-  traceAllEdges();
-  statusText.textContent = '動的輪郭トレースで縁に吸着しました';
+  fitAllEdgesAdaptiveAndSnap();
+  statusText.textContent = '曲率適応密度配置＋一点ごとの法線エッジ吸着完了';
   processFrame();
 });
 
 // =========================================================================
-// キャンバス操作（① 頂点＆縁ポイントドラッグ ＋ ルーペ / ② 外側除外ブラシ）
+// キャンバス操作（① 頂点＆縁ノードの個別微調整 ＋ ルーペ / ② 外側除外）
 // =========================================================================
 let activeAnchorKey = null;
-let activeEdgeNode = null; // { arr, idx }
+let activeEdgeNode = null;
 let pointerCanvasPt = null;
 let isPaintingMask = false;
 let prevPaintPt = null;
@@ -516,13 +707,12 @@ function handlePointerDown(pt) {
     prevPaintPt = pt;
     paintExcludeStroke(pt, pt);
     if (mode !== 'camera') {
-      traceAllEdges();
+      fitAllEdgesAdaptiveAndSnap();
       processFrame();
     }
     return true;
   }
 
-  // 1) 6つの主要頂点アンカー判定（優先ヒット）
   let bestKey = null;
   let bestDist = 42;
   for (const key of Object.keys(anchors)) {
@@ -537,10 +727,10 @@ function handlePointerDown(pt) {
     return true;
   }
 
-  // 2) 縁ポリラインの中間ノードを直接つまんで微調整する判定
-  const edgeLists = [topLeftPts, topRightPts, botLeftPts, botRightPts];
+  // 全縁上の個別頂点をつまんで移動（離した瞬間に一点法線吸着が効く）
+  const edgeLists = [topLeftPts, topRightPts, botLeftPts, botRightPts, leftEdgePts, rightEdgePts];
   let bestNode = null;
-  let bestNodeDist = 28;
+  let bestNodeDist = 26;
   for (const arr of edgeLists) {
     for (let i = 1; i < arr.length - 1; i++) {
       const d = Math.hypot(arr[i].x - pt.x, arr[i].y - pt.y);
@@ -565,7 +755,7 @@ function handlePointerMove(pt) {
     paintExcludeStroke(prevPaintPt, pt);
     prevPaintPt = pt;
     if (mode !== 'camera') {
-      traceAllEdges();
+      fitAllEdgesAdaptiveAndSnap();
       processFrame();
     }
     return;
@@ -574,8 +764,7 @@ function handlePointerMove(pt) {
   if (activeAnchorKey) {
     anchors[activeAnchorKey].x = pt.x;
     anchors[activeAnchorKey].y = pt.y;
-    // 頂点を動かしている間は即座に追従トレース
-    traceAllEdges();
+    fitAllEdgesAdaptiveAndSnap();
     if (mode !== 'camera') processFrame();
     return;
   }
@@ -584,10 +773,9 @@ function handlePointerMove(pt) {
     const { arr, idx } = activeEdgeNode;
     const dx = pt.x - arr[idx].x;
     const dy = pt.y - arr[idx].y;
-    // ガウス重みで近傍の縁ノードも滑らかに一緒に曲げる
     for (let i = 1; i < arr.length - 1; i++) {
       const dist = Math.abs(i - idx);
-      const w = Math.exp(-(dist * dist) / 8.0);
+      const w = Math.exp(-(dist * dist) / 4.5);
       arr[i].x += dx * w;
       arr[i].y += dy * w;
     }
@@ -596,6 +784,16 @@ function handlePointerMove(pt) {
 }
 
 function handlePointerUp() {
+  if (activeEdgeNode && mode !== 'none') {
+    // 手動で動かした縁の近傍を一点ずつサブピクセル再吸着
+    const w = sourceCanvas.width, h = sourceCanvas.height;
+    const img = sourceCtx.getImageData(0, 0, w, h).data;
+    const lum = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < img.length; i += 4, p++) {
+      lum[p] = img[i] * 0.299 + img[i + 1] * 0.587 + img[i + 2] * 0.114;
+    }
+    snapPointsIndividually(activeEdgeNode.arr, lum, w, h, Math.min(8, parseFloat(snapRange.value)));
+  }
   activeAnchorKey = null;
   activeEdgeNode = null;
   isPaintingMask = false;
@@ -603,9 +801,7 @@ function handlePointerUp() {
   if (mode !== 'none' && mode !== 'camera') processFrame();
 }
 
-rawCanvas.addEventListener('mousedown', e => {
-  handlePointerDown(getCanvasPt(rawCanvas, e.clientX, e.clientY));
-});
+rawCanvas.addEventListener('mousedown', e => handlePointerDown(getCanvasPt(rawCanvas, e.clientX, e.clientY)));
 window.addEventListener('mousemove', e => {
   if (activeAnchorKey || activeEdgeNode || isPaintingMask) {
     handlePointerMove(getCanvasPt(rawCanvas, e.clientX, e.clientY));
@@ -681,10 +877,10 @@ document.getElementById('fileInput').addEventListener('change', async (e) => {
 
     resetExcludeMask(w, h);
     initCage(w, h);
-    traceAllEdges();
+    fitAllEdgesAdaptiveAndSnap();
     e.target.value = '';
     mode = 'image';
-    statusText.textContent = '6頂点（赤・黄）を角とノドへドラッグして吸着';
+    statusText.textContent = '6頂点を角とノドへ合わせると曲率密度で自動吸着';
     processFrame();
   } catch (err) {
     statusText.textContent = '読込エラー: ' + err.message;
@@ -700,22 +896,19 @@ document.getElementById('btnTestImg').addEventListener('click', () => {
   resetExcludeMask(w, h);
   initCage(w, h);
 
-  // 背景と白いモニター
   sourceCtx.fillStyle = '#2d2825';
   sourceCtx.fillRect(0, 0, w, h);
   sourceCtx.fillStyle = '#e2e8f0';
   sourceCtx.fillRect(140, 0, 380, 145);
 
-  // 非対称のリアルな見開き湾曲（ノド付近が急カーブし外側が平らになる形状）を描画
   const renderRealisticSpread = (p0t, p1t, p0b, p1b, isRight) => {
-    const steps = 32;
+    const steps = 40;
     for (let i = 0; i < steps; i++) {
       const t0 = i / steps, t1 = (i + 1) / steps;
-      // ノド側（左ページならt=1付近、右ページならt=0付近）で急激に立ち上がる非対称カーブ
       const g0 = isRight ? (1 - t0) : t0;
       const g1 = isRight ? (1 - t1) : t1;
-      const lift0 = Math.sin(Math.pow(g0, 1.8) * Math.PI) * 34;
-      const lift1 = Math.sin(Math.pow(g1, 1.8) * Math.PI) * 34;
+      const lift0 = Math.sin(Math.pow(g0, 2.1) * Math.PI) * 36;
+      const lift1 = Math.sin(Math.pow(g1, 2.1) * Math.PI) * 36;
 
       const top0 = { x: p0t.x + (p1t.x - p0t.x) * t0, y: p0t.y + (p1t.y - p0t.y) * t0 - lift0 };
       const top1 = { x: p0t.x + (p1t.x - p0t.x) * t1, y: p0t.y + (p1t.y - p0t.y) * t1 - lift1 };
@@ -753,9 +946,8 @@ document.getElementById('btnTestImg').addEventListener('click', () => {
   renderRealisticSpread(anchors.lt, anchors.gt, anchors.lb, anchors.gb, false);
   renderRealisticSpread(anchors.gt, anchors.rt, anchors.gb, anchors.rb, true);
 
-  // 初期直線状態から動的輪郭トレースで自動吸着させる
-  traceAllEdges();
-  statusText.textContent = '動的輪郭トレースで非対称カーブの縁に自動吸着';
+  fitAllEdgesAdaptiveAndSnap();
+  statusText.textContent = '曲率密度計算＋一点ごと吸着完了（ドット密度に注目）';
   processFrame();
 });
 
@@ -764,8 +956,8 @@ document.getElementById('btnCapture').addEventListener('click', () => {
     sourceCtx.drawImage(video, 0, 0, sourceCanvas.width, sourceCanvas.height);
     if (animId) cancelAnimationFrame(animId);
     mode = 'image';
-    traceAllEdges();
-    statusText.textContent = '静止画確定（縁トレース済）';
+    fitAllEdgesAdaptiveAndSnap();
+    statusText.textContent = '静止画確定（一点吸着済）';
   }
   if (mode !== 'none') processFrame();
 });
@@ -792,48 +984,93 @@ function startLoop() {
 }
 
 // =========================================================================
-// メッシュ構築 & 3D奥行き・弧長展開 & オーバーレイ描画（ルーペ含む）
+// Coonsパッチ型2Dグリッド生成（上下カーブ＋左右・ノド湾曲辺の双線形ブレンド）
 // =========================================================================
+function buildCurvedMeshGrid(topArr, botArr, leftVertArr, rightVertArr) {
+  const M = topArr.length - 1;
+  const N = leftVertArr.length - 1;
+  const grid = Array.from({ length: N + 1 }, () => new Array(M + 1));
+
+  const p00 = topArr[0], p10 = topArr[M];
+  const p01 = botArr[0], p11 = botArr[M];
+
+  for (let j = 0; j <= N; j++) {
+    const v = j / N;
+    const lPt = leftVertArr[j];
+    const rPt = rightVertArr[j];
+
+    for (let i = 0; i <= M; i++) {
+      const u = i / M;
+      const tPt = topArr[i];
+      const bPt = botArr[i];
+
+      // Coonsパッチ補間: 上下エッジ + 左右エッジ - 四隅双線形
+      const cx = (1 - v) * tPt.x + v * bPt.x + (1 - u) * lPt.x + u * rPt.x
+               - ((1 - u) * (1 - v) * p00.x + u * (1 - v) * p10.x + (1 - u) * v * p01.x + u * v * p11.x);
+      const cy = (1 - v) * tPt.y + v * bPt.y + (1 - u) * lPt.y + u * rPt.y
+               - ((1 - u) * (1 - v) * p00.y + u * (1 - v) * p10.y + (1 - u) * v * p01.y + u * v * p11.y);
+
+      grid[j][i] = { x: cx, y: cy };
+    }
+  }
+  return grid;
+}
+
 function processFrame() {
   const target = pageTarget.value;
   const depthScale = parseFloat(depthRange.value);
-  const N = 16;
-  const colsData = [];
 
-  const buildHalfCols = (topArr, botArr, sideTag) => {
-    const list = [];
-    const p0t = topArr[0], p2t = topArr[topArr.length - 1];
+  // 左右それぞれのCoonsパッチグリッドを構築して結合
+  let fullGrid = null;
+  let splitColIdx = -1;
+
+  if (target === 'both') {
+    const gL = buildCurvedMeshGrid(topLeftPts, botLeftPts, leftEdgePts, gutterEdgePts);
+    const gR = buildCurvedMeshGrid(topRightPts, botRightPts, gutterEdgePts, rightEdgePts);
+    const N = gL.length - 1;
+    fullGrid = Array.from({ length: N + 1 }, (_, j) => [...gL[j], ...gR[j].slice(1)]);
+    splitColIdx = HALF_COLS;
+  } else if (target === 'left') {
+    fullGrid = buildCurvedMeshGrid(topLeftPts, botLeftPts, leftEdgePts, gutterEdgePts);
+  } else {
+    fullGrid = buildCurvedMeshGrid(topRightPts, botRightPts, gutterEdgePts, rightEdgePts);
+  }
+
+  const N = fullGrid.length - 1;
+  const M = fullGrid[0].length - 1;
+
+  // 各列のメトリクス（高さ・弦からの膨らみ・3D奥行きZ・弧長）を計算
+  const colsData = [];
+  const computeHalfMetrics = (startCol, endCol) => {
+    const p0t = fullGrid[0][startCol], p2t = fullGrid[0][endCol];
     const chordDx = p2t.x - p0t.x, chordDy = p2t.y - p0t.y;
     const chordLen = Math.hypot(chordDx, chordDy) || 1;
     const nx = -chordDy / chordLen;
     const ny = chordDx / chordLen;
 
-    for (let i = 0; i < topArr.length; i++) {
-      const t = i / (topArr.length - 1);
-      const top = topArr[i];
-      const bot = botArr[i];
+    for (let i = startCol; i <= endCol; i++) {
+      if (startCol > 0 && i === startCol) continue;
+      const top = fullGrid[0][i];
+      const bot = fullGrid[N][i];
+      const mid = fullGrid[Math.floor(N / 2)][i];
       const len = Math.hypot(bot.x - top.x, bot.y - top.y);
 
-      const linX = p0t.x + chordDx * t;
-      const linY = p0t.y + chordDy * t;
+      const projT = Math.max(0, Math.min(1, ((top.x - p0t.x) * chordDx + (top.y - p0t.y) * chordDy) / (chordLen * chordLen)));
+      const linX = p0t.x + chordDx * projT;
+      const linY = p0t.y + chordDy * projT;
       const archBulge = -((top.x - linX) * nx + (top.y - linY) * ny);
 
-      list.push({ side: sideTag, t, top, bot, height: len, archBulge });
+      colsData.push({ colIdx: i, top, bot, mid, height: len, archBulge });
     }
-    return list;
   };
 
   if (target === 'both') {
-    const lCols = buildHalfCols(topLeftPts, botLeftPts, 'L');
-    const rCols = buildHalfCols(topRightPts, botRightPts, 'R');
-    colsData.push(...lCols, ...rCols.slice(1));
-  } else if (target === 'left') {
-    colsData.push(...buildHalfCols(topLeftPts, botLeftPts, 'L'));
+    computeHalfMetrics(0, splitColIdx);
+    computeHalfMetrics(splitColIdx, M);
   } else {
-    colsData.push(...buildHalfCols(topRightPts, botRightPts, 'R'));
+    computeHalfMetrics(0, M);
   }
 
-  const M = colsData.length - 1;
   let maxApparentH = 0;
   for (const c of colsData) if (c.height > maxApparentH) maxApparentH = c.height;
 
@@ -843,13 +1080,11 @@ function processFrame() {
     const perspZ = Math.max(0, (maxApparentH / Math.max(10, c.height)) - 1.0) * depthScale;
     const archZ = -(c.archBulge / Math.max(1, maxApparentH)) * depthScale * 1.65;
     c.z = perspZ + archZ;
-    c.midX = (c.top.x + c.bot.x) * 0.5;
-    c.midY = (c.top.y + c.bot.y) * 0.5;
 
     if (i > 0) {
       const prev = colsData[i - 1];
-      const dx = c.midX - prev.midX;
-      const dy = c.midY - prev.midY;
+      const dx = c.mid.x - prev.mid.x;
+      const dy = c.mid.y - prev.mid.y;
       const dz = c.z - prev.z;
       cumulativeArc += Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
@@ -857,10 +1092,9 @@ function processFrame() {
   }
   const totalArcWidth = Math.max(1, cumulativeArc);
 
-  // --- 1. 元画像＋縁ポリライン＋除外マスク描画 ---
+  // --- 1. 元画像＋曲率適応メッシュ＋一点吸着頂点の描画 ---
   rawCtx.drawImage(sourceCanvas, 0, 0);
 
-  // 外側除外マスク可視化
   let hasEx = false;
   for (let i = 0; i < excludeMask.length; i++) if (excludeMask[i]) { hasEx = true; break; }
   if (hasEx) {
@@ -872,49 +1106,48 @@ function processFrame() {
     }
   }
 
-  // メッシュ縦線
-  rawCtx.strokeStyle = 'rgba(0, 255, 180, 0.32)';
+  // Coonsパッチの内部メッシュ線（曲率密度の粗密がそのまま見える）
+  rawCtx.strokeStyle = 'rgba(0, 255, 180, 0.28)';
   rawCtx.lineWidth = 1;
-  for (let i = 0; i <= M; i += 2) {
-    const c = colsData[i];
+  for (let i = 0; i <= M; i++) {
     rawCtx.beginPath();
-    rawCtx.moveTo(c.top.x, c.top.y);
-    rawCtx.lineTo(c.bot.x, c.bot.y);
+    for (let j = 0; j <= N; j++) {
+      const p = fullGrid[j][i];
+      j === 0 ? rawCtx.moveTo(p.x, p.y) : rawCtx.lineTo(p.x, p.y);
+    }
+    rawCtx.stroke();
+  }
+  for (let j = 0; j <= N; j += 2) {
+    rawCtx.beginPath();
+    for (let i = 0; i <= M; i++) {
+      const p = fullGrid[j][i];
+      i === 0 ? rawCtx.moveTo(p.x, p.y) : rawCtx.lineTo(p.x, p.y);
+    }
     rawCtx.stroke();
   }
 
-  // 縁ポリライン（緑）と小さな中間ノード（指で直接つまんで微調整も可）
-  const drawEdgePoly = (pts) => {
-    rawCtx.strokeStyle = '#00ffaa';
-    rawCtx.lineWidth = 2.5;
+  // 縁ポリラインと曲率密度に応じた全吸着頂点ドットを描画
+  const drawEdgeWithDots = (pts, strokeColor, dotColor) => {
+    rawCtx.strokeStyle = strokeColor;
+    rawCtx.lineWidth = 2.2;
     rawCtx.beginPath();
     pts.forEach((p, idx) => idx === 0 ? rawCtx.moveTo(p.x, p.y) : rawCtx.lineTo(p.x, p.y));
     rawCtx.stroke();
 
-    rawCtx.fillStyle = '#00ffaa';
-    for (let i = 2; i < pts.length - 1; i += 2) {
+    rawCtx.fillStyle = dotColor;
+    for (let i = 1; i < pts.length - 1; i++) {
       rawCtx.beginPath();
-      rawCtx.arc(pts[i].x, pts[i].y, 3.5, 0, Math.PI * 2);
+      rawCtx.arc(pts[i].x, pts[i].y, 2.8, 0, Math.PI * 2);
       rawCtx.fill();
     }
   };
-  drawEdgePoly(topLeftPts);
-  drawEdgePoly(topRightPts);
-  drawEdgePoly(botLeftPts);
-  drawEdgePoly(botRightPts);
-
-  // 左右辺・ノド線
-  const drawSeg = (p1, p2, color) => {
-    rawCtx.strokeStyle = color;
-    rawCtx.lineWidth = 2.5;
-    rawCtx.beginPath();
-    rawCtx.moveTo(p1.x, p1.y);
-    rawCtx.lineTo(p2.x, p2.y);
-    rawCtx.stroke();
-  };
-  drawSeg(anchors.lt, anchors.lb, '#ff6b6b');
-  drawSeg(anchors.rt, anchors.rb, '#ff6b6b');
-  drawSeg(anchors.gt, anchors.gb, '#ecc94b');
+  drawEdgeWithDots(topLeftPts, '#00ffaa', '#38bdf8');
+  drawEdgeWithDots(topRightPts, '#00ffaa', '#38bdf8');
+  drawEdgeWithDots(botLeftPts, '#00ffaa', '#38bdf8');
+  drawEdgeWithDots(botRightPts, '#00ffaa', '#38bdf8');
+  drawEdgeWithDots(leftEdgePts, '#ff6b6b', '#feb2b2');
+  drawEdgeWithDots(rightEdgePts, '#ff6b6b', '#feb2b2');
+  drawEdgeWithDots(gutterEdgePts, '#ecc94b', '#fef08a');
 
   // 6つの主要頂点アンカー
   for (const key of Object.keys(anchors)) {
@@ -935,7 +1168,7 @@ function processFrame() {
     rawCtx.fillText(pt.label, pt.x + 12, pt.y + 4);
   }
 
-  // ドラッグ中は指の下を拡大するルーペ（虫眼鏡）を左上に表示
+  // ドラッグ時の拡大ルーペ
   if (pointerCanvasPt && (activeAnchorKey || activeEdgeNode)) {
     const loupeSize = 110;
     const zoom = 2.5;
@@ -946,7 +1179,6 @@ function processFrame() {
     rawCtx.beginPath();
     rawCtx.arc(lx + loupeSize / 2, ly + loupeSize / 2, loupeSize / 2, 0, Math.PI * 2);
     rawCtx.clip();
-
     rawCtx.fillStyle = '#000';
     rawCtx.fillRect(lx, ly, loupeSize, loupeSize);
     rawCtx.drawImage(
@@ -954,8 +1186,6 @@ function processFrame() {
       pointerCanvasPt.x - srcSpan / 2, pointerCanvasPt.y - srcSpan / 2, srcSpan, srcSpan,
       lx, ly, loupeSize, loupeSize
     );
-
-    // 十字レティクル
     rawCtx.strokeStyle = '#00ffaa';
     rawCtx.lineWidth = 1.5;
     rawCtx.beginPath();
@@ -973,10 +1203,10 @@ function processFrame() {
     rawCtx.stroke();
   }
 
-  const rawChordSpan = Math.max(1, Math.hypot(colsData[M].midX - colsData[0].midX, colsData[M].midY - colsData[0].midY));
-  metricText.textContent = `縁ポリライン: ${M}分割 ｜ 3D弧長展開倍率: ${(totalArcWidth / rawChordSpan).toFixed(2)}x`;
+  const rawChordSpan = Math.max(1, Math.hypot(colsData[M].mid.x - colsData[0].mid.x, colsData[M].mid.y - colsData[0].mid.y));
+  metricText.textContent = `曲率適応グリッド: ${M}x${N} ｜ 3D弧長展開倍率: ${(totalArcWidth / rawChordSpan).toFixed(2)}x`;
 
-  latestMeshState = { srcCanvas: sourceCanvas, colsData, M, N, totalArcWidth };
+  latestMeshState = { srcCanvas: sourceCanvas, fullGrid, colsData, M, N, totalArcWidth };
   render3DWireframeMesh(latestMeshState);
   renderDewarpedFlat(latestMeshState);
 }
@@ -1029,25 +1259,23 @@ function mat4RotateX(a) { const c = Math.cos(a), s = Math.sin(a); return new Flo
 function mat4RotateY(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]); }
 
 function render3DWireframeMesh(state) {
-  const { srcCanvas, colsData, M, N } = state;
+  const { srcCanvas, fullGrid, colsData, M, N } = state;
   const w = srcCanvas.width, h = srcCanvas.height;
 
-  const spanX = Math.max(1, Math.hypot(colsData[M].midX - colsData[0].midX, colsData[M].midY - colsData[0].midY));
-  const midX = (colsData[0].midX + colsData[M].midX) * 0.5;
-  const midY = (colsData[0].midY + colsData[M].midY) * 0.5;
+  const spanX = Math.max(1, Math.hypot(colsData[M].mid.x - colsData[0].mid.x, colsData[M].mid.y - colsData[0].mid.y));
+  const midX = (colsData[0].mid.x + colsData[M].mid.x) * 0.5;
+  const midY = (colsData[0].mid.y + colsData[M].mid.y) * 0.5;
   let avgZ = 0;
   for (const c of colsData) avgZ += c.z;
   avgZ /= (M + 1);
 
   const positions = [], uvs = [], triIndices = [], lineIndices = [];
   for (let j = 0; j <= N; j++) {
-    const v = j / N;
     for (let i = 0; i <= M; i++) {
-      const c = colsData[i];
-      const sx = c.top.x + (c.bot.x - c.top.x) * v;
-      const sy = c.top.y + (c.bot.y - c.top.y) * v;
-      positions.push((sx - midX)/(spanX*0.55), -(sy - midY)/(spanX*0.55), -(c.z - avgZ)/(spanX*0.55));
-      uvs.push(sx / w, sy / h);
+      const p = fullGrid[j][i];
+      const z = colsData[i].z;
+      positions.push((p.x - midX)/(spanX*0.55), -(p.y - midY)/(spanX*0.55), -(z - avgZ)/(spanX*0.55));
+      uvs.push(p.x / w, p.y / h);
     }
   }
   for (let j = 0; j < N; j++) {
@@ -1177,7 +1405,7 @@ const bufFlatPos = glFlat.createBuffer(), bufFlatUv = glFlat.createBuffer(), buf
 const texFlat = glFlat.createTexture();
 
 function renderDewarpedFlat(state) {
-  const { srcCanvas, colsData, M, N, totalArcWidth } = state;
+  const { srcCanvas, fullGrid, colsData, M, N, totalArcWidth } = state;
   const w = srcCanvas.width, h = srcCanvas.height;
   const positions = [], uvs = [], indices = [];
 
@@ -1186,10 +1414,9 @@ function renderDewarpedFlat(state) {
     const ndcY = 0.94 - v * 1.88;
     for (let i = 0; i <= M; i++) {
       const c = colsData[i];
+      const p = fullGrid[j][i];
       positions.push(-0.94 + (c.arcX / totalArcWidth) * 1.88, ndcY);
-      const sx = c.top.x + (c.bot.x - c.top.x) * v;
-      const sy = c.top.y + (c.bot.y - c.top.y) * v;
-      uvs.push(sx / w, sy / h);
+      uvs.push(p.x / w, p.y / h);
     }
   }
   for (let j = 0; j < N; j++) {
